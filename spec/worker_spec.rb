@@ -213,8 +213,9 @@ describe Delayed::Worker do
   # rubocop:enable RSpec/SubjectStub
 
   describe '.replenish_threads' do
-    it 'is disabled by default' do
-      expect(described_class.replenish_threads).to be(false)
+    it 'is disabled by default until v5.0, and enabled by default from then on' do
+      enabled_by_default = Gem::Version.new(Delayed::VERSION) >= Gem::Version.new('5.0')
+      expect(described_class.replenish_threads).to be(enabled_by_default)
     end
   end
 
