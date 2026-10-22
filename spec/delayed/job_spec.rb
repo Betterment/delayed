@@ -436,7 +436,7 @@ describe Delayed::Job do
   describe '.claimable_by' do
     let(:now) { '2025-11-10 17:20:13 UTC' }
     let(:worker) do
-      instance_double(Delayed::Worker, name: "worker1", read_ahead: 1, max_claims: 1, min_priority: nil, max_priority: nil, queues: queues)
+      instance_double(Delayed::Worker, name: "worker1", read_ahead: 1, max_claims: 1, current_job_ids: [], min_priority: nil, max_priority: nil, queues: queues)
     end
     let(:queues) { [] }
     let(:query) { QueryUnderTest.for(described_class.claimable_by(worker)) }
@@ -663,6 +663,16 @@ describe Delayed::Job do
       allow(worker).to receive(:max_claims).and_return(2)
       expect(described_class.reserve(worker).length).to eq 2
     end
+
+    it 'does not reserve jobs that the worker is running (even though they are locked by it)' do
+      Delayed::Worker.max_claims = 3
+      in_flight = create_job(locked_by: worker.name, locked_at: described_class.db_time_now - 1.minute)
+      locked_at_was = in_flight.reload.locked_at
+      pending = create_job
+      allow(worker).to receive(:current_job_ids).and_return([in_flight.id])
+      expect(described_class.reserve(worker)).to eq [pending]
+      expect(in_flight.reload.locked_at).to eq locked_at_was # i.e. it was not re-locked
+    end
   end
 
   describe '#name' do
@@ -836,10 +846,10 @@ describe Delayed::Job do
 
   context 'clear_locks!' do
     let(:worker) do
-      instance_double(Delayed::Worker, name: "worker1", read_ahead: 1, max_claims: 1, min_priority: nil, max_priority: nil, queues: [])
+      instance_double(Delayed::Worker, name: "worker1", read_ahead: 1, max_claims: 1, current_job_ids: [], min_priority: nil, max_priority: nil, queues: [])
     end
     let(:different_worker) do
-      instance_double(Delayed::Worker, name: "worker2", read_ahead: 1, max_claims: 1, min_priority: nil, max_priority: nil, queues: [])
+      instance_double(Delayed::Worker, name: "worker2", read_ahead: 1, max_claims: 1, current_job_ids: [], min_priority: nil, max_priority: nil, queues: [])
     end
 
     it 'clears locks for the given worker' do

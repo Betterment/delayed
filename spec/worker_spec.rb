@@ -17,7 +17,7 @@ describe Delayed::Worker do
       allow(Delayed::Job).to receive(:reserve).and_return([])
       subject.start
       expect(performances).to eq [true, nil, nil]
-      expect(Delayed::Job).to have_received(:reserve)
+      expect(Delayed::Job).not_to have_received(:reserve) # a stopped worker claims nothing
     end
   end
 
@@ -122,8 +122,7 @@ describe Delayed::Worker do
         BlockingJob.reset!
         blocking_job = job(123)
         allow(blocking_job).to receive(:invoke_job) { BlockingJob.release.pop }
-        allow(Delayed::Job).to receive(:reserve).and_return([blocking_job, job(124), job(125)])
-        allow(subject).to receive(:work_off).and_wrap_original { |original, _num, **kwargs| original.call(3, **kwargs) }
+        allow(Delayed::Job).to receive(:reserve).and_return([blocking_job, job(124), job(125)], [])
       end
 
       it 'waits for it to finish before logging the count and returning' do
@@ -137,8 +136,87 @@ describe Delayed::Worker do
         releaser.join
       end
     end
+
+    context 'when replenish_threads is enabled' do
+      before { described_class.replenish_threads = true }
+
+      it 'logs the count once the queue comes up empty, and then waits out the sleep_delay before reserving again' do
+        subject.run!
+        expect(Delayed.logger).to have_received(:info).with(/1 jobs processed/)
+        expect(Delayed::Job).to have_received(:reserve).with(subject).twice
+        expect(subject).not_to have_received(:interruptable_sleep)
+
+        subject.run!
+        expect(Delayed::Job).to have_received(:reserve).with(subject).exactly(3).times
+        expect(subject).to have_received(:interruptable_sleep).once.with(a_value_between(0.1, 0.2))
+      end
+
+      context 'when no jobs are returned' do
+        let(:jobs_returned) { 0 }
+
+        it 'does not log, and waits out the sleep_delay before reserving again' do
+          subject.run!
+          expect(Delayed.logger).not_to have_received(:info)
+          expect(subject).not_to have_received(:interruptable_sleep)
+
+          subject.run!
+          expect(Delayed::Job).to have_received(:reserve).with(subject).twice
+          expect(subject).to have_received(:interruptable_sleep).once.with(a_value_between(0.1, 0.2))
+        end
+      end
+
+      context 'when max_claims is 3 and a full batch of 3 jobs is returned' do
+        let(:max_claims) { 3 }
+        let(:jobs_returned) { 3 }
+
+        before { described_class.min_reserve_interval = 0.1 } # (time enough for the jobs to finish)
+
+        it 'logs the count, and still waits out the sleep_delay once the queue comes up empty' do
+          subject.run!
+          expect(Delayed.logger).to have_received(:info).with(/3 jobs processed/)
+          expect(Delayed::Job).to have_received(:reserve).with(subject).twice
+
+          subject.run!
+          expect(subject).to have_received(:interruptable_sleep).once.with(a_value_between(0.1, 0.2))
+        end
+      end
+
+      context 'when a job is still running once the queue comes up empty' do
+        let(:max_claims) { 3 }
+        let(:release) { Queue.new }
+
+        before do
+          described_class.min_reserve_interval = 0.1 # (time enough for the short jobs to finish)
+          blocking_job = job(123)
+          allow(blocking_job).to receive(:invoke_job) { release.pop }
+          allow(Delayed::Job).to receive(:reserve).and_return([blocking_job, job(124), job(125)], [])
+        end
+
+        after do
+          release << true
+          subject.send(:wait_for_threads!)
+        end
+
+        it 'logs the jobs that have finished without waiting on the rest, and counts the rest next time' do
+          subject.run!
+          expect(Delayed.logger).to have_received(:info).with(/2 jobs processed/)
+          expect(subject.current_job_ids).to eq [123]
+
+          release << true
+          subject.run!
+          expect(Delayed.logger).to have_received(:info).with(/1 jobs processed/)
+          expect(subject.current_job_ids).to be_empty
+        end
+      end
+    end
   end
   # rubocop:enable RSpec/SubjectStub
+
+  describe '.replenish_threads' do
+    it 'is disabled by default' do
+      expect(described_class.replenish_threads).to be(false)
+    end
+  end
 
   describe '#work_off with long-running jobs' do
     let(:worker) { described_class.new }
@@ -222,6 +300,169 @@ describe Delayed::Worker do
       2.times { worker.work_off }
       expect(reserves.call).to eq 2
       expect(worker).not_to have_received(:interruptable_sleep)
+    end
+
+    context 'when replenish_threads is enabled' do
+      before do
+        described_class.replenish_threads = true
+        described_class.sleep_delay = 0.01 # paces refills while jobs are in flight
+      end
+
+      it 'refills free slots while a long-running job is still in flight' do
+        Delayed::Job.enqueue BlockingJob.new, priority: 0
+        3.times { Delayed::Job.enqueue SimpleJob.new, priority: 1 }
+        work_off
+        wait_for_start
+
+        wait_until { Delayed::Job.count == 1 } # the blocking job
+        expect(work_off).to be_alive
+
+        BlockingJob.release << true
+        expect(work_off.value).to eq [4, 0]
+      end
+
+      it 'never re-claims a job that it is still running' do
+        blocking_job = Delayed::Job.enqueue BlockingJob.new
+        seen = [] # the worker's state at each reservation
+        reserves = count_reserves { seen << [worker.current_job_ids, worker.max_claims] }
+        start
+        wait_for_start
+
+        wait_until { reserves.call >= 5 }
+        expect(seen).to include([[blocking_job.id], 1])
+        expect(blocking_job.reload.locked_by).to eq worker.name
+        expect(BlockingJob.started).to be_empty # i.e. it was not started a second time
+
+        BlockingJob.release << true
+        wait_until { Delayed::Job.count.zero? }
+      end
+
+      it 'instruments its configured max_claims when reserving, even while partially busy' do
+        max_claims = []
+        subscriber = ActiveSupport::Notifications.subscribe('delayed.worker.reserve_jobs') { |*, payload| max_claims << payload[:max_claims] }
+        Delayed::Job.enqueue BlockingJob.new
+        reserves = count_reserves
+        work_off
+        wait_for_start
+
+        wait_until { reserves.call >= 2 }
+        expect(max_claims.uniq).to eq [2]
+
+        BlockingJob.release << true
+        expect(work_off.value).to eq [1, 0]
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+      end
+
+      it 'polls for more work at most once per sleep_delay while partially busy, once it finds none' do
+        described_class.sleep_delay = 0.2
+        Delayed::Job.enqueue BlockingJob.new
+        reserves = count_reserves
+        start
+        wait_for_start
+
+        sleep 0.5
+        expect(reserves.call).to be_between(2, 5) # vs. ~50 if every free slot were refilled greedily
+
+        BlockingJob.release << true
+        wait_until { Delayed::Job.count.zero? }
+      end
+
+      it 'refills free slots after the min_reserve_interval (not the sleep_delay) while it keeps finding work' do
+        described_class.sleep_delay = 10
+        described_class.min_reserve_interval = 0.05
+        Delayed::Job.enqueue BlockingJob.new, priority: 0
+        3.times { Delayed::Job.enqueue SimpleJob.new, priority: 1 }
+        reserves = count_reserves
+        work_off
+        wait_for_start
+
+        wait_until(1) { reserves.call >= 4 }
+        sleep 0.1
+        expect(reserves.call).to eq 4 # (the 4th found nothing)
+        expect(Delayed::Job.count).to eq 1 # the blocking job
+
+        BlockingJob.release << true
+        expect(work_off.value).to eq [4, 0]
+      end
+
+      it 'notices finished jobs even when it never needs to wait before polling again' do
+        described_class.sleep_delay = 0
+        described_class.min_reserve_interval = 0
+        Delayed::Job.enqueue SimpleJob.new
+        work_off
+
+        expect(work_off.join(5)).to be_truthy
+        expect(work_off.value).to eq [1, 0]
+      end
+
+      it 'stops claiming jobs once it has claimed num jobs, but finishes the ones in flight' do
+        described_class.max_claims = 1
+        Delayed::Job.enqueue BlockingJob.new, priority: 0
+        Delayed::Job.enqueue SimpleJob.new, priority: 1
+        reserves = count_reserves
+        work_off_one = Thread.new { Delayed::Job.connection_pool.with_connection { worker.work_off(1) } }
+        wait_for_start
+
+        sleep 0.1
+        expect(reserves.call).to eq 1
+
+        BlockingJob.release << true
+        expect(work_off_one.value).to eq [1, 0]
+        expect(Delayed::Job.count).to eq 1 # the SimpleJob is left for the next work_off
+      end
+
+      it 'stops claiming jobs once stopped, but finishes the ones in flight' do
+        described_class.sleep_delay = 10 # no polls are in progress when we stop
+        described_class.min_reserve_interval = 10
+        Delayed::Job.enqueue BlockingJob.new
+        work_off
+        wait_for_start
+        worker.send(:stop)
+        Delayed::Job.enqueue SimpleJob.new
+
+        BlockingJob.release << true
+        expect(work_off.value).to eq [1, 0]
+        expect(Delayed::Job.count).to eq 1 # the SimpleJob is left for another worker
+      end
+
+      it 'reserves right away each time it works off jobs' do
+        described_class.sleep_delay = 10
+        allow(worker).to receive(:interruptable_sleep).and_call_original
+        reserves = count_reserves
+
+        2.times { worker.work_off }
+        expect(reserves.call).to eq 2
+        expect(worker).not_to have_received(:interruptable_sleep)
+      end
+
+      it 'finishes the jobs in flight before exiting once stopped, when started' do
+        Delayed::Job.enqueue BlockingJob.new
+        start
+        wait_for_start
+
+        worker.send(:stop)
+        sleep 0.2 # (time enough for the worker to stop claiming jobs)
+        expect(start).to be_alive # still waiting on the in-flight job
+
+        BlockingJob.release << true
+        expect(start.join(5)).to be_truthy
+        expect(Delayed::Job.count).to eq 0 # the in-flight job completed (and was not left locked)
+      end
+
+      it 'waits for in-flight jobs before exiting on a fatal backend error' do
+        Delayed::Job.enqueue BlockingJob.new
+        reserves = count_reserves { |calls| raise 'db is down' if calls > 1 }
+        start.report_on_exception = false
+        wait_for_start
+
+        wait_until { reserves.call > 10 }
+        expect(start).to be_alive # still waiting on the in-flight job
+
+        BlockingJob.release << true
+        expect { start.value }.to raise_error(Delayed::FatalBackendError)
+        expect(Delayed::Job.count).to eq 0 # the in-flight job completed (and was not left locked)
+      end
     end
   end
 

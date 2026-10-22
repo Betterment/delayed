@@ -7,6 +7,7 @@ namespace :delayed do
     Delayed::Worker.sleep_delay = ENV['SLEEP_DELAY'].to_i if ENV.key?('SLEEP_DELAY')
     Delayed::Worker.read_ahead = ENV['READ_AHEAD'].to_i if ENV.key?('READ_AHEAD')
     Delayed::Worker.max_claims = ENV['MAX_CLAIMS'].to_i if ENV.key?('MAX_CLAIMS')
+    Delayed::Worker.replenish_threads = ActiveModel::Type::Boolean.new.cast(ENV['REPLENISH_THREADS']) if ENV.key?('REPLENISH_THREADS')
 
     next unless defined?(Rails.application.config)
 
