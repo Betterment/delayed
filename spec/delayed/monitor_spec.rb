@@ -482,9 +482,10 @@ RSpec.describe Delayed::Monitor do
 
     around { |example| Timecop.freeze(now) { example.run } }
 
-    before do
-      Delayed::Worker.queues = []
-      ActiveSupport::Notifications.subscribe('sql.active_record') do |_, _, _, _, details|
+    before { Delayed::Worker.queues = [] }
+
+    around do |example|
+      subscriber = lambda do |_, _, _, _, details|
         sql = details[:sql]
         details[:binds]&.each do |value|
           value = value.value if value.is_a?(ActiveModel::Attribute)
@@ -493,6 +494,7 @@ RSpec.describe Delayed::Monitor do
         queries << QueryUnderTest.for(sql)
         queries << "---"
       end
+      ActiveSupport::Notifications.subscribed(subscriber, 'sql.active_record') { example.run }
     end
 
     def query_descriptions
