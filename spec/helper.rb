@@ -133,6 +133,8 @@ class SingletonClass
   include Singleton
 end
 
+DEFAULT_MIN_RESERVE_INTERVAL = Delayed::Worker.min_reserve_interval # (each example overrides it below)
+
 # Negative values are treated as sleep(0),
 # so we can use different values to test the sleep behavior:
 TEST_MIN_RESERVE_INTERVAL = -10

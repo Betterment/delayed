@@ -212,6 +212,13 @@ describe Delayed::Worker do
   end
   # rubocop:enable RSpec/SubjectStub
 
+  describe '.min_reserve_interval' do
+    it 'is zero by default until v5.0, and positive by default from then on' do
+      positive_by_default = Gem::Version.new(Delayed::VERSION) >= Gem::Version.new('5.0')
+      expect(DEFAULT_MIN_RESERVE_INTERVAL.positive?).to be(positive_by_default)
+    end
+  end
+
   describe '.replenish_threads' do
     it 'is disabled by default until v5.0, and enabled by default from then on' do
       enabled_by_default = Gem::Version.new(Delayed::VERSION) >= Gem::Version.new('5.0')
