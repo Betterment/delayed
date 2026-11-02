@@ -656,6 +656,13 @@ describe Delayed::Job do
       job = create_job(locked_by: worker.name, locked_at: (described_class.db_time_now - 1.minute))
       expect(described_class.reserve(worker)).to eq([job])
     end
+
+    it 'reserves no more than the worker has claims available' do
+      Delayed::Worker.max_claims = 3
+      3.times { create_job }
+      allow(worker).to receive(:max_claims).and_return(2)
+      expect(described_class.reserve(worker).length).to eq 2
+    end
   end
 
   describe '#name' do

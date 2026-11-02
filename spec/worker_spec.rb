@@ -37,15 +37,17 @@ describe Delayed::Worker do
     end
 
     before do
-      allow(Delayed::Job).to receive(:reserve).and_return((0...jobs_returned).map { job }, [])
+      described_class.sleep_delay = 0.2
+      allow(Delayed::Job).to receive(:reserve).and_return((0...jobs_returned).map { |i| job(123 + i) }, [])
     end
 
     let(:max_claims) { 1 }
     let(:jobs_returned) { 1 }
-    let(:job) do
+
+    def job(id)
       instance_double(
         Delayed::Job,
-        id: 123,
+        id: id,
         max_run_time: 10,
         name: 'MyJob',
         run_at: Delayed::Job.db_time_now,
@@ -58,20 +60,26 @@ describe Delayed::Worker do
       )
     end
 
-    it 'logs the count and sleeps only within the loop' do
+    it 'works off its jobs with #work_off' do
+      allow(subject).to receive(:work_off).and_call_original
+      subject.run!
+      expect(subject).to have_received(:work_off)
+    end
+
+    it 'logs the count, and does not sleep out the sleep_delay after a full batch' do
       subject.run!
       expect(Delayed.logger).to have_received(:info).with(/1 jobs processed/)
-      expect(subject).to have_received(:interruptable_sleep).once.with(a_value_within(1).of(TEST_MIN_RESERVE_INTERVAL))
-      expect(subject).not_to have_received(:interruptable_sleep).with(TEST_SLEEP_DELAY)
+      expect(Delayed::Job).to have_received(:reserve).with(subject).twice
+      expect(subject).not_to have_received(:interruptable_sleep).with(0.2)
     end
 
     context 'when no jobs are returned' do
       let(:jobs_returned) { 0 }
 
-      it 'does not log and then sleeps only outside of the loop' do
+      it 'does not log, and then sleeps out the sleep_delay' do
         subject.run!
         expect(Delayed.logger).not_to have_received(:info)
-        expect(subject).to have_received(:interruptable_sleep).with(TEST_SLEEP_DELAY)
+        expect(subject).to have_received(:interruptable_sleep).once.with(0.2)
       end
     end
 
@@ -79,11 +87,10 @@ describe Delayed::Worker do
       let(:max_claims) { 3 }
       let(:jobs_returned) { 3 }
 
-      it 'logs the count and sleeps only in the loop' do
+      it 'logs the count, and does not sleep out the sleep_delay' do
         subject.run!
         expect(Delayed.logger).to have_received(:info).with(/3 jobs processed/)
-        expect(subject).to have_received(:interruptable_sleep).once.with(a_value_within(1).of(TEST_MIN_RESERVE_INTERVAL))
-        expect(subject).not_to have_received(:interruptable_sleep).with(TEST_SLEEP_DELAY)
+        expect(subject).not_to have_received(:interruptable_sleep).with(0.2)
       end
     end
 
@@ -91,15 +98,132 @@ describe Delayed::Worker do
       let(:max_claims) { 3 }
       let(:jobs_returned) { 2 }
 
-      it 'logs the count and sleeps both in the loop and outside of the loop' do
+      it 'logs the count, and then sleeps out the sleep_delay' do
         subject.run!
         expect(Delayed.logger).to have_received(:info).with(/2 jobs processed/)
-        expect(subject).to have_received(:interruptable_sleep).once.with(a_value_within(1).of(TEST_MIN_RESERVE_INTERVAL))
-        expect(subject).to have_received(:interruptable_sleep).once.with(TEST_SLEEP_DELAY)
+        expect(subject).to have_received(:interruptable_sleep).once.with(0.2)
+      end
+    end
+
+    context 'when the min_reserve_interval has not elapsed between reservations' do
+      before { described_class.min_reserve_interval = 0.2 }
+
+      it 'sleeps out the remainder of the interval before reserving again' do
+        subject.run!
+        expect(subject).to have_received(:interruptable_sleep).with(a_value_between(0.05, 0.2)).once
+        expect(Delayed::Job).to have_received(:reserve).with(subject).twice
+      end
+    end
+
+    context 'when a job is still running once it has reserved enough jobs' do
+      let(:max_claims) { 3 }
+
+      before do
+        BlockingJob.reset!
+        blocking_job = job(123)
+        allow(blocking_job).to receive(:invoke_job) { BlockingJob.release.pop }
+        allow(Delayed::Job).to receive(:reserve).and_return([blocking_job, job(124), job(125)])
+        allow(subject).to receive(:work_off).and_wrap_original { |original, _num, **kwargs| original.call(3, **kwargs) }
+      end
+
+      it 'waits for it to finish before logging the count and returning' do
+        releaser = Thread.new do
+          sleep 0.1
+          BlockingJob.release << true
+        end
+        subject.run!
+        expect(Delayed.logger).to have_received(:info).with(/3 jobs processed/)
+      ensure
+        releaser.join
       end
     end
   end
   # rubocop:enable RSpec/SubjectStub
+
+  describe '#work_off with long-running jobs' do
+    let(:worker) { described_class.new }
+    let(:threads) { [] }
+    let(:work_off) { (threads << Thread.new { Delayed::Job.connection_pool.with_connection { worker.work_off } }).last }
+    let(:start) { (threads << Thread.new { Delayed::Job.connection_pool.with_connection { worker.start } }).last }
+
+    before do
+      BlockingJob.reset!
+      described_class.max_claims = 2
+    end
+
+    after do
+      worker.send(:stop)
+      5.times { BlockingJob.release << true }
+      threads.each do |thread|
+        thread.join(5)
+      rescue Delayed::FatalBackendError
+        nil
+      end
+    end
+
+    def wait_until(seconds = 5)
+      deadline = Time.now + seconds
+      sleep 0.01 until yield || (Time.now > deadline && raise('timed out'))
+    end
+
+    def wait_for_start
+      wait_until { !BlockingJob.started.empty? }
+      BlockingJob.started.pop
+    end
+
+    def count_reserves
+      calls = 0
+      allow(Delayed::Job).to receive(:reserve).and_wrap_original do |original, *args, **kwargs|
+        calls += 1
+        yield(calls) if block_given?
+        original.call(*args, **kwargs)
+      end
+      -> { calls }
+    end
+
+    it 'waits for the whole batch to finish before claiming more jobs' do
+      Delayed::Job.enqueue BlockingJob.new, priority: 0
+      3.times { Delayed::Job.enqueue SimpleJob.new, priority: 1 }
+      reserves = count_reserves
+      work_off
+      wait_for_start
+
+      wait_until { Delayed::Job.count == 3 } # the blocking job, plus two unclaimed jobs
+      sleep 0.1
+      expect(reserves.call).to eq 1
+      expect(Delayed::Job.count).to eq 3
+
+      BlockingJob.release << true
+      expect(work_off.value).to eq [4, 0]
+    end
+
+    it 'finishes the jobs in flight within the :execute lifecycle hook once stopped' do
+      jobs_left_after_execute = nil
+      Delayed.plugins << Class.new(Delayed::Plugin) do
+        callbacks { |lifecycle| lifecycle.after(:execute) { jobs_left_after_execute = Delayed::Job.count } }
+      end
+      2.times { Delayed::Job.enqueue BlockingJob.new }
+      start
+      2.times { wait_for_start }
+
+      worker.send(:stop)
+      BlockingJob.release << true
+      sleep 0.2 # (time enough for the worker to stop waiting on the first job)
+      BlockingJob.release << true
+      start.join(5)
+      expect(jobs_left_after_execute).to eq 0
+    end
+
+    it 'reserves right away each time it works off jobs' do
+      described_class.sleep_delay = 10
+      allow(worker).to receive(:interruptable_sleep).and_call_original
+      reserves = count_reserves
+
+      2.times { worker.work_off }
+      expect(reserves.call).to eq 2
+      expect(worker).not_to have_received(:interruptable_sleep)
+    end
+  end
 
   describe 'job_say' do
     before do

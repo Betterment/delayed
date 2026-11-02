@@ -49,6 +49,22 @@ class LongRunningJob
   end
 end
 
+# Blocks in `perform` until the test releases it, to simulate a long-running job.
+class BlockingJob
+  cattr_accessor :started, :release
+
+  def self.reset!
+    self.started = Queue.new
+    self.release = Queue.new
+  end
+  reset!
+
+  def perform
+    started << true
+    release.pop
+  end
+end
+
 class OnPermanentFailureJob < SimpleJob
   attr_writer :raise_error
 
