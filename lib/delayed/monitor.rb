@@ -13,6 +13,7 @@ module Delayed
       working_count
       workable_count
       alert_age_percent
+      max_overdue_age
     ).freeze
 
     cattr_accessor :sleep_delay, instance_writer: false, default: 60
@@ -184,6 +185,12 @@ module Delayed
       end
     end
 
+    def max_overdue_age_grouped
+      return {} unless Job.run_by_assignable?
+
+      live_run_by.transform_values { |j| time_ago(db_now(j), j.run_by) }
+    end
+
     def workable_count_grouped
       pending_counts.transform_values(&:claimable_count)
     end
@@ -216,6 +223,11 @@ module Delayed
         locked_at: [:min, case_when(Job.claimed_clause.to_sql, 'locked_at')],
         run_at: [:min, case_when(Job.claimable_clause.to_sql, 'run_at')],
       )
+    end
+
+    def live_run_by
+      @memo[:live_run_by] ||=
+        grouped_query(jobs.live, include_db_time: true, run_by: [:min, 'run_by'])
     end
 
     def failed_counts

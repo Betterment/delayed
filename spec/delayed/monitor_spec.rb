@@ -87,6 +87,10 @@ RSpec.describe Delayed::Monitor do
         .and emit_notification("delayed.job.alert_age_percent").with_payload(default_payload.merge(priority: 'user_visible')).approximately.with_value(0)
         .and emit_notification("delayed.job.alert_age_percent").with_payload(default_payload.merge(priority: 'eventual')).approximately.with_value(0)
         .and emit_notification("delayed.job.alert_age_percent").with_payload(default_payload.merge(priority: 'reporting')).approximately.with_value(0)
+        .and emit_notification("delayed.job.max_overdue_age").with_payload(default_payload.merge(priority: 'interactive')).approximately.with_value(0)
+        .and emit_notification("delayed.job.max_overdue_age").with_payload(default_payload.merge(priority: 'user_visible')).approximately.with_value(0)
+        .and emit_notification("delayed.job.max_overdue_age").with_payload(default_payload.merge(priority: 'eventual')).approximately.with_value(0)
+        .and emit_notification("delayed.job.max_overdue_age").with_payload(default_payload.merge(priority: 'reporting')).approximately.with_value(0)
     end
 
     context 'when named priorities are customized' do
@@ -120,6 +124,8 @@ RSpec.describe Delayed::Monitor do
           .and emit_notification("delayed.job.max_lock_age").with_payload(default_payload.merge(priority: 'low')).approximately.with_value(0)
           .and emit_notification("delayed.job.alert_age_percent").with_payload(default_payload.merge(priority: 'high')).with_value(0)
           .and emit_notification("delayed.job.alert_age_percent").with_payload(default_payload.merge(priority: 'low')).with_value(0)
+          .and emit_notification("delayed.job.max_overdue_age").with_payload(default_payload.merge(priority: 'high')).approximately.with_value(0)
+          .and emit_notification("delayed.job.max_overdue_age").with_payload(default_payload.merge(priority: 'low')).approximately.with_value(0)
       end
     end
 
@@ -471,6 +477,28 @@ RSpec.describe Delayed::Monitor do
             .and emit_notification("delayed.job.workable_count").with_payload(payload).with_value(1)
             .and emit_notification("delayed.job.max_age").with_payload(payload).approximately.with_value(30.seconds)
         end
+      end
+    end
+
+    context 'when a job has been rescheduled past its run_by' do
+      let(:payload) { default_payload.merge(priority: 'interactive') }
+      let!(:rescheduled_job) do
+        Delayed::Job.create!(
+          priority: 0,
+          queue: 'default',
+          handler: "--- !ruby/object:SimpleJob\n",
+          name: 'SimpleJob',
+          attempts: 1,
+          run_at: now + 1.hour,
+          run_by: now - 5.minutes,
+        )
+      end
+
+      it 'reports max_overdue_age from run_by, not run_at' do
+        expect { subject.run! }
+          .to emit_notification("delayed.job.future_count").with_payload(payload).with_value(1)
+          .and emit_notification("delayed.job.max_age").with_payload(payload).approximately.with_value(0)
+          .and emit_notification("delayed.job.max_overdue_age").with_payload(payload).approximately.with_value(5.minutes)
       end
     end
   end

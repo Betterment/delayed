@@ -165,6 +165,50 @@ describe Delayed::Job do
       end
     end
 
+    context 'with a run_by column' do
+      let(:later) { described_class.db_time_now + 5.minutes }
+
+      it "sets run_by to run_at plus the priority's alert age" do
+        job = described_class.enqueue SimpleJob.new, priority: :interactive, run_at: later
+        expect(job.reload.run_by).to be_within(1).of(later + 1.minute)
+      end
+
+      it "uses the payload's alert age when defined" do
+        stub_const('AlertAgeJob', Class.new(SimpleJob) { def alert_age = 10.minutes })
+        job = described_class.enqueue AlertAgeJob.new, priority: :interactive, run_at: later
+        expect(job.reload.run_by).to be_within(1).of(later + 10.minutes)
+      end
+
+      it 'is able to set run_by' do
+        job = described_class.enqueue SimpleJob.new, run_at: later, run_by: later + 1.day
+        expect(job.reload.run_by).to be_within(1).of(later + 1.day)
+      end
+
+      it 'does not set run_by when the priority has no alert age' do
+        Delayed::Priority.names = { high: 0 }
+        job = described_class.enqueue SimpleJob.new
+        expect(job.reload.run_by).to be_nil
+      ensure
+        Delayed::Priority.names = nil
+      end
+    end
+
+    context 'without a run_by column' do
+      before do
+        ActiveRecord::Schema.define { AddRunByToDelayedJobs.migrate(:down) }
+        described_class.reset_column_information
+      end
+
+      after do
+        ActiveRecord::Schema.define { AddRunByToDelayedJobs.migrate(:up) }
+        described_class.reset_column_information
+      end
+
+      it 'enqueues the job' do
+        expect(described_class.enqueue(SimpleJob.new)).to be_persisted
+      end
+    end
+
     context 'when payload defines an :enqueue hook' do
       before do
         stub_const('JobWithEnqueueHook', Class.new do

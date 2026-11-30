@@ -16,6 +16,7 @@ module Delayed
         set_created_at
         set_name
         handle_dst
+        set_run_by
         reject_stale_run_at
         handle_deprecation
         options
@@ -76,6 +77,14 @@ module Delayed
           options[:run_at] = (run_at_was + 1.hour).beginning_of_hour
           Delayed.say("Adjusted run_at from #{run_at_was} to #{options[:run_at]} to account for fall back DST transition", :warn)
         end
+      end
+
+      def set_run_by
+        return if options[:run_by] || !Job.run_by_assignable?
+
+        payload = options[:payload_object]
+        alert_age = payload.respond_to?(:alert_age) ? payload.alert_age : Priority.new(options[:priority]).alert_age
+        options[:run_by] = options[:run_at] + alert_age if alert_age
       end
 
       def reject_stale_run_at

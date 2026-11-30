@@ -437,6 +437,22 @@ An additional _experimental_ metric is available, intended for use with applicat
 - **delayed.job.alert_age_percent** - the _percent_ to which the oldest job has reached the "age alert"
 threshold. (See the [Alerting Threshholds](#priority-based-alerting-threshholds) section above.)
 
+#### Monitoring deadlines with `run_by`
+
+Retries move a job's `run_at` forward (and ActiveJob's `retry_on` enqueues a new row), so
+`max_age` and `alert_age_percent` restart from zero each time a job is retried. To keep
+tracking against the original deadline, apply the optional `run_by` migration (see
+[Database Setup](#database-setup)). Each job is then enqueued with
+`run_by = run_at + alert_age` (see [Alerting Threshholds](#priority-based-alerting-threshholds)),
+which is kept across retries, including ActiveJob retries. It can also be set explicitly
+(e.g. `MyJob.set(run_by: 1.hour.from_now).perform_later`). The column is not used to pick up jobs.
+
+- **delayed.job.max_overdue_age** - how long the most overdue job has been past its `run_by`,
+including future-scheduled and locked jobs (excludes failed jobs). This is always zero when the
+`run_by` column does not exist.
+
+This metric's query is not covered by `idx_delayed_jobs_live`.
+
 All of these events may be subscribed to via a single regular expression (again, in your application
 config or in an initializer):
 
