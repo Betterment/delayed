@@ -262,9 +262,15 @@ module Delayed
     # after one that found none. (Returns nil while it has no free threads to reserve jobs for.)
     def seconds_until_reserve
       in_flight = @running.size
-      return if in_flight >= self.class.max_claims || (in_flight.positive? && !replenish_threads)
+      free = self.class.max_claims - in_flight
+      return if free <= 0 || (in_flight.positive? && !replenish_threads)
 
       interval = min_reserve_interval
+      # A replenishing worker that keeps finding work waits longer the more of its threads are busy: just the
+      # min_reserve_interval with all of its threads free, plus a share of the sleep_delay for each busy thread.
+      if replenish_threads && @found_work
+        interval += [sleep_delay - interval, 0].max * in_flight.fdiv(self.class.max_claims)
+      end
       interval = [sleep_delay, interval].max unless @found_work
       @reserved_at + interval - clock_time
     end
