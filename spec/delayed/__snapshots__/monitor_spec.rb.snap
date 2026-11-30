@@ -617,6 +617,26 @@ SELECT SUM(claimed_count) AS claimed_count,
 -- QUERIES FOR `alert_age_percent`:
 ---------------------------------
 -- (no new queries)
+-- QUERIES FOR `max_overdue_age`:
+---------------------------------
+SELECT MIN(run_by) AS run_by,
+       UTC_TIMESTAMP() AS db_now_utc,
+       CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
+       queue AS queue
+  FROM (SELECT `delayed_jobs`.`priority`, `delayed_jobs`.`queue`, MIN(run_by) AS run_by
+  FROM `delayed_jobs`
+  WHERE `delayed_jobs`.`failed_at` IS NULL
+  GROUP BY `delayed_jobs`.`priority`, `delayed_jobs`.`queue`) subquery
+  GROUP BY CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END, `queue`
+
+-> Table scan on <temporary>
+    -> Aggregate using temporary table
+        -> Table scan on subquery  (cost=...)
+            -> Materialize  (cost=...)
+                -> Table scan on <temporary>
+                    -> Aggregate using temporary table
+                        -> Index lookup on delayed_jobs using idx_delayed_jobs_live (failed_at = NULL), with index condition: (delayed_jobs.failed_at is null)  (cost=...)
+---
 SNAP
 
 snapshots["[legacy index] runs the expected mysql2 queries with the expected plans 1"] = <<-SNAP
@@ -716,4 +736,25 @@ SELECT SUM(claimed_count) AS claimed_count,
 -- QUERIES FOR `alert_age_percent`:
 ---------------------------------
 -- (no new queries)
+-- QUERIES FOR `max_overdue_age`:
+---------------------------------
+SELECT MIN(run_by) AS run_by,
+       UTC_TIMESTAMP() AS db_now_utc,
+       CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
+       queue AS queue
+  FROM (SELECT `delayed_jobs`.`priority`, `delayed_jobs`.`queue`, MIN(run_by) AS run_by
+  FROM `delayed_jobs`
+  WHERE `delayed_jobs`.`failed_at` IS NULL
+  GROUP BY `delayed_jobs`.`priority`, `delayed_jobs`.`queue`) subquery
+  GROUP BY CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END, `queue`
+
+-> Table scan on <temporary>
+    -> Aggregate using temporary table
+        -> Table scan on subquery  (cost=...)
+            -> Materialize  (cost=...)
+                -> Table scan on <temporary>
+                    -> Aggregate using temporary table
+                        -> Filter: (delayed_jobs.failed_at is null)  (cost=...)
+                            -> Table scan on delayed_jobs  (cost=...)
+---
 SNAP
