@@ -165,6 +165,36 @@ describe Delayed::Job do
       end
     end
 
+    context 'with an original_run_at column' do
+      let(:later) { described_class.db_time_now + 5.minutes }
+
+      it 'sets original_run_at to run_at' do
+        job = described_class.enqueue SimpleJob.new, run_at: later
+        expect(job.reload.original_run_at).to be_within(1).of(later)
+      end
+
+      it 'is able to set original_run_at' do
+        job = described_class.enqueue SimpleJob.new, run_at: later, original_run_at: later - 1.day
+        expect(job.reload.original_run_at).to be_within(1).of(later - 1.day)
+      end
+    end
+
+    context 'without an original_run_at column' do
+      before do
+        ActiveRecord::Schema.define { AddOriginalRunAtToDelayedJobs.migrate(:down) }
+        described_class.reset_column_information
+      end
+
+      after do
+        ActiveRecord::Schema.define { AddOriginalRunAtToDelayedJobs.migrate(:up) }
+        described_class.reset_column_information
+      end
+
+      it 'enqueues the job' do
+        expect(described_class.enqueue(SimpleJob.new)).to be_persisted
+      end
+    end
+
     context 'when payload defines an :enqueue hook' do
       before do
         stub_const('JobWithEnqueueHook', Class.new do

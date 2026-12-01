@@ -574,6 +574,18 @@ RSpec.describe Delayed::ActiveJobAdapter do
       expect(retried.run_at).to be_within(1.second).of(arbitrary_time + 2.hours + 3.seconds)
     end
 
+    it 'preserves the original_run_at on the re-enqueued job' do
+      Timecop.freeze(arbitrary_time) do
+        MyRetryJob.perform_later('RetryTestError')
+      end
+
+      Timecop.freeze(arbitrary_time + 2.hours) do
+        expect(Delayed::Worker.new.work_off).to eq([1, 0])
+      end
+
+      expect(Delayed::Job.last.original_run_at).to eq(arbitrary_time)
+    end
+
     context 'when attempts are exhausted' do
       it 'marks the ActiveJob as terminated and fails the job immediately, halting the worker retry backstop' do
         job = MyRetryJob.new('RetryTestError')
