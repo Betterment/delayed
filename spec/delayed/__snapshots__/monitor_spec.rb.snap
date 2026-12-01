@@ -639,6 +639,31 @@ SELECT SUM(claimed_count) AS claimed_count,
 -- QUERIES FOR `alert_age_percent`:
 ---------------------------------
 -- (no new queries)
+-- QUERIES FOR `max_original_age`:
+---------------------------------
+SELECT MIN(original_run_at) AS original_run_at,
+       UTC_TIMESTAMP() AS db_now_utc,
+       CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
+       queue AS queue
+  FROM (SELECT `delayed_jobs`.`priority`, `delayed_jobs`.`queue`, MIN(CASE WHEN (`delayed_jobs`.`locked_at` IS NULL
+    OR `delayed_jobs`.`locked_at` < '2025-11-10 16:59:43') THEN COALESCE(original_run_at, run_at) ELSE NULL END) AS original_run_at
+  FROM `delayed_jobs`
+  WHERE `delayed_jobs`.`failed_at` IS NULL
+    AND `delayed_jobs`.`run_at` <= '2025-11-10 17:20:13'
+  GROUP BY `delayed_jobs`.`priority`, `delayed_jobs`.`queue`) subquery
+  GROUP BY CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END, `queue`
+
+-> Table scan on <temporary>
+    -> Aggregate using temporary table
+        -> Table scan on subquery  (cost=...)
+            -> Materialize  (cost=...)
+                -> Table scan on <temporary>
+                    -> Aggregate using temporary table
+                        -> Index lookup on delayed_jobs using idx_delayed_jobs_live (failed_at = NULL), with index condition: ((delayed_jobs.failed_at is null) and (delayed_jobs.run_at <= TIMESTAMP'2025-11-10 17:20:13'))  (cost=...)
+---
+-- QUERIES FOR `original_alert_age_percent`:
+---------------------------------
+-- (no new queries)
 SNAP
 
 snapshots["[legacy index] runs the expected mysql2 queries with the expected plans 1"] = <<-SNAP
@@ -736,6 +761,32 @@ SELECT SUM(claimed_count) AS claimed_count,
 ---------------------------------
 -- (no new queries)
 -- QUERIES FOR `alert_age_percent`:
+---------------------------------
+-- (no new queries)
+-- QUERIES FOR `max_original_age`:
+---------------------------------
+SELECT MIN(original_run_at) AS original_run_at,
+       UTC_TIMESTAMP() AS db_now_utc,
+       CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
+       queue AS queue
+  FROM (SELECT `delayed_jobs`.`priority`, `delayed_jobs`.`queue`, MIN(CASE WHEN (`delayed_jobs`.`locked_at` IS NULL
+    OR `delayed_jobs`.`locked_at` < '2025-11-10 16:59:43') THEN COALESCE(original_run_at, run_at) ELSE NULL END) AS original_run_at
+  FROM `delayed_jobs`
+  WHERE `delayed_jobs`.`failed_at` IS NULL
+    AND `delayed_jobs`.`run_at` <= '2025-11-10 17:20:13'
+  GROUP BY `delayed_jobs`.`priority`, `delayed_jobs`.`queue`) subquery
+  GROUP BY CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END, `queue`
+
+-> Table scan on <temporary>
+    -> Aggregate using temporary table
+        -> Table scan on subquery  (cost=...)
+            -> Materialize  (cost=...)
+                -> Table scan on <temporary>
+                    -> Aggregate using temporary table
+                        -> Filter: ((delayed_jobs.failed_at is null) and (delayed_jobs.run_at <= TIMESTAMP'2025-11-10 17:20:13'))  (cost=...)
+                            -> Table scan on delayed_jobs  (cost=...)
+---
+-- QUERIES FOR `original_alert_age_percent`:
 ---------------------------------
 -- (no new queries)
 SNAP
