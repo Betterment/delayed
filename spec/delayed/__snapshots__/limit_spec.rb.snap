@@ -1,0 +1,29 @@
+snapshots["generates the expected postgresql query 1"] = <<-SNAP
+INSERT INTO delayed_limits (purpose, drained_at) VALUES ('test_bucket', statement_timestamp() + 'PT0.6S')
+  ON CONFLICT (purpose) DO UPDATE
+  SET drained_at = GREATEST(statement_timestamp(), delayed_limits.drained_at) + 'PT0.6S'
+  WHERE delayed_limits.drained_at - statement_timestamp() <= 'PT5S'
+  RETURNING EXTRACT(EPOCH FROM (drained_at - statement_timestamp() - 'PT0.6S')) AS wait
+SNAP
+
+snapshots["generates the expected postgresql query plan 1"] = <<-SNAP
+Insert on public.delayed_limits  (cost=...)
+  Output: EXTRACT(epoch FROM (((delayed_limits.drained_at)::timestamp with time zone - statement_timestamp()) - 'PT0.6S'::interval))
+  Conflict Resolution: UPDATE
+  Conflict Arbiter Indexes: delayed_limits_pkey
+  Conflict Filter: (((delayed_limits.drained_at)::timestamp with time zone - statement_timestamp()) <= 'PT5S'::interval)
+  ->  Result  (cost=...)
+        Output: 'test_bucket'::character varying, (statement_timestamp() + 'PT0.6S'::interval)
+SNAP
+
+snapshots["generates the expected sqlite3 query 1"] = <<-SNAP
+INSERT INTO delayed_limits (purpose, drained_at) VALUES ('test_bucket', strftime('%Y-%m-%d %H:%M:%f', julianday('now') + 6.944444444444444e-06))
+  ON CONFLICT (purpose) DO UPDATE
+  SET drained_at = strftime('%Y-%m-%d %H:%M:%f', MAX(julianday('now'), julianday(delayed_limits.drained_at)) + 6.944444444444444e-06)
+  WHERE julianday(delayed_limits.drained_at) - julianday('now') <= 5.787037037037037e-05
+  RETURNING (julianday(drained_at) - julianday('now') - 6.944444444444444e-06) * 86400.0 AS wait
+SNAP
+
+snapshots["generates the expected sqlite3 query plan 1"] = <<-SNAP
+
+SNAP

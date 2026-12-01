@@ -251,6 +251,22 @@ RSpec.describe Delayed::Limit do
     end
   end
 
+  describe 'the reservation query' do
+    let(:query) do
+      sql = described_class.send(:sanitize_sql_array, described_class.send(:reserve_sql, purpose, 0.6.seconds, 5.seconds))
+      QueryUnderTest.for(sql, connection: described_class.connection)
+    end
+
+    it "generates the expected #{current_adapter} query" do
+      expect(query.formatted).to match_snapshot
+    end
+
+    # (Shows whether the sentinel is checked before or after the row lock.)
+    it "generates the expected #{current_adapter} query plan" do
+      expect(query.explain).to match_snapshot
+    end
+  end
+
   describe '.register!' do
     around do |example|
       original_limits = described_class.limits.dup
