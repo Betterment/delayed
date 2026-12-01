@@ -293,7 +293,9 @@ QueryUnderTest = Struct.new(:sql, :connection) do
     end
 
     # basic formatting for easier git diffing
-    fmt.gsub(/(?<!EPOCH) (SELECT|FROM|WHERE|GROUP BY|ORDER BY|SET|ON CONFLICT|RETURNING) /) { "\n  #{Regexp.last_match(1).strip} " }
+    fmt.gsub(/(?<!EPOCH) (SELECT|FROM|WHERE|GROUP BY|ORDER BY|SET|ON CONFLICT|RETURNING|UNION ALL) /) { "\n  #{Regexp.last_match(1).strip} " }
+      # one line per common table expression
+      .gsub(/\), (\w+) AS \(/) { "),\n#{Regexp.last_match(1)} AS (" }
       .gsub(/ (AND|OR) /) { "\n    #{Regexp.last_match(1).strip} " }
       # normalize and truncate 'AS' names/aliases (changes across Rails versions)
       .gsub(/AS ("|`)?(\w+)("|`)?/) { "AS #{Regexp.last_match(2)[0...63]}" }
