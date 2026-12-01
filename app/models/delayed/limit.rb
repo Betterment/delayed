@@ -178,13 +178,23 @@ module Delayed
           # clock (`statement_timestamp()`), so we bind the intervals as ISO8601
           # strings and let the database do the math.
           binds = { purpose: purpose, drain_interval: drain_interval.iso8601, max_wait: max_wait.iso8601 }
+          reserved_drained_at = 'GREATEST(statement_timestamp(), delayed_limits.drained_at) + :drain_interval'
+          within_max_wait = 'delayed_limits.drained_at - statement_timestamp() <= :max_wait'
+          wait = 'EXTRACT(EPOCH FROM (delayed_limits.drained_at - statement_timestamp() - :drain_interval))'
+
+          # Unlike ON CONFLICT DO UPDATE, a plain UPDATE checks the sentinel
+          # before locking the row, so we only upsert when there's no bucket yet.
           [<<~SQL.squish, binds]
-            INSERT INTO delayed_limits (purpose, drained_at)
-            VALUES (:purpose, statement_timestamp() + :drain_interval)
-            ON CONFLICT (purpose) DO UPDATE SET
-              drained_at = GREATEST(statement_timestamp(), delayed_limits.drained_at) + :drain_interval
-            WHERE delayed_limits.drained_at - statement_timestamp() <= :max_wait
-            RETURNING EXTRACT(EPOCH FROM (drained_at - statement_timestamp() - :drain_interval)) AS wait
+            WITH reserved AS (UPDATE delayed_limits SET drained_at = #{reserved_drained_at}
+              WHERE delayed_limits.purpose = :purpose AND #{within_max_wait}
+              RETURNING #{wait} AS wait),
+            created AS (INSERT INTO delayed_limits (purpose, drained_at)
+              SELECT :purpose, statement_timestamp() + :drain_interval
+              WHERE NOT EXISTS (SELECT 1 FROM delayed_limits WHERE purpose = :purpose)
+              ON CONFLICT (purpose) DO UPDATE SET drained_at = #{reserved_drained_at}
+              WHERE #{within_max_wait}
+              RETURNING #{wait} AS wait)
+            SELECT wait FROM reserved UNION ALL SELECT wait FROM created
           SQL
         when 'SQLite'
           raise UnsupportedDatabaseError, "Delayed::Limit requires SQLite #{MINIMUM_SQLITE_VERSION} or newer" unless supported?

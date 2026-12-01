@@ -251,6 +251,164 @@ RSpec.describe Delayed::Limit do
     end
   end
 
+  describe 'the reservation query' do
+    let(:query) do
+      sql = described_class.send(:sanitize_sql_array, described_class.send(:reserve_sql, purpose, 0.6.seconds, 5.seconds))
+      QueryUnderTest.for(sql, connection: described_class.connection)
+    end
+
+    it "generates the expected #{current_adapter} query" do
+      expect(query.formatted).to match_snapshot
+    end
+
+    # (Shows whether the sentinel is checked before or after the row lock.)
+    it "generates the expected #{current_adapter} query plan" do
+      expect(query.explain).to match_snapshot
+    end
+  end
+
+  describe 'row locking' do
+    let(:session) { described_class.connection }
+    let(:other_session) { described_class.connection_pool.checkout }
+
+    before do
+      skip 'Row-level locking behavior is specific to PostgreSQL' unless current_adapter == 'postgresql'
+
+      session.execute("SET lock_timeout = '250ms'") # (fail fast on an unexpected lock wait)
+    end
+
+    after do
+      if current_adapter == 'postgresql'
+        session.execute('RESET lock_timeout')
+        other_session.execute('ROLLBACK') unless other_session.raw_connection.transaction_status == PG::PQTRANS_IDLE
+        described_class.connection_pool.checkin(other_session)
+      end
+    end
+
+    def create_bucket!(drained_at)
+      session.execute("INSERT INTO delayed_limits (purpose, drained_at) VALUES ('#{purpose}', #{drained_at})")
+    end
+
+    def in_other_transaction(sql)
+      other_session.execute('BEGIN')
+      other_session.execute(sql)
+    end
+
+    def drained_at_epoch(conn = session)
+      Float(conn.select_value("SELECT EXTRACT(EPOCH FROM drained_at) FROM delayed_limits WHERE purpose = '#{purpose}'"))
+    end
+
+    # (Locking or updating the row changes its ctid or xmax.)
+    def row_version
+      session.select_rows("SELECT ctid::text, xmin::text, xmax::text FROM delayed_limits WHERE purpose = '#{purpose}'")
+    end
+
+    def waiting_on_lock?(backend_pid)
+      backend_pid && session.select_value("SELECT wait_event_type FROM pg_stat_activity WHERE pid = #{Integer(backend_pid)}") == 'Lock'
+    end
+
+    def within_limit_blocked_in_background
+      thread = Thread.new do
+        described_class.connection_pool.with_connection do |conn|
+          conn.execute("SET lock_timeout = '5s'")
+          Thread.current[:backend_pid] = conn.select_value('SELECT pg_backend_pid()')
+          described_class.within_limit(purpose, **limit) { :yielded }
+        ensure
+          conn.execute('RESET lock_timeout')
+        end
+      ensure
+        described_class.connection_pool.release_connection # (Rails 7.2+ leases it permanently)
+      end
+      thread.report_on_exception = false
+
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 5
+      until waiting_on_lock?(thread[:backend_pid])
+        raise "Expected within_limit to block, but it returned #{thread.value.inspect}" if thread.join(0.01)
+        raise 'Timed out waiting for within_limit to block on a lock' if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+      end
+      thread
+    end
+
+    context 'when the bucket is full' do
+      before { create_bucket!("statement_timestamp() + interval '1 hour'") }
+
+      it 'rejects without locking (or otherwise writing to) the row' do
+        expect { described_class.within_limit(purpose, **limit) { nil } }
+          .to raise_error(described_class::LimitExceededError)
+          .and not_change { row_version }
+      end
+
+      it 'rejects without waiting when another session holds the row lock' do
+        in_other_transaction("SELECT 1 FROM delayed_limits WHERE purpose = '#{purpose}' FOR UPDATE")
+
+        expect { described_class.within_limit(purpose, **limit) { nil } }
+          .to raise_error(described_class::LimitExceededError)
+      end
+
+      it 'rejects without waiting when another reservation is in flight' do
+        in_other_transaction("UPDATE delayed_limits SET drained_at = drained_at + interval '1 second'")
+
+        expect { described_class.within_limit(purpose, **limit) { nil } }
+          .to raise_error(described_class::LimitExceededError)
+      end
+    end
+
+    context 'when the bucket has room' do
+      before { create_bucket!('statement_timestamp()') }
+
+      it 'waits for the row lock before reserving' do
+        in_other_transaction("SELECT 1 FROM delayed_limits WHERE purpose = '#{purpose}' FOR UPDATE")
+
+        expect { |b| described_class.within_limit(purpose, **limit, &b) }
+          .to raise_error(ActiveRecord::LockWaitTimeout)
+          .and not_yield_control
+      end
+
+      it 'rejects if an in-flight reservation fills the bucket before the lock is released' do
+        in_other_transaction("UPDATE delayed_limits SET drained_at = statement_timestamp() + interval '1 hour'")
+        thread = within_limit_blocked_in_background
+        other_session.execute('COMMIT')
+
+        expect { thread.value }.to raise_error(described_class::LimitExceededError)
+      end
+
+      it 'reserves on top of an in-flight reservation once the lock is released' do
+        allow(described_class).to receive(:sleep)
+        in_other_transaction("UPDATE delayed_limits SET drained_at = statement_timestamp() + interval '2 seconds'")
+        in_flight_drained_at = drained_at_epoch(other_session)
+        thread = within_limit_blocked_in_background
+        other_session.execute('COMMIT')
+
+        expect(thread.value).to eq(:yielded)
+        expect(drained_at_epoch).to be_within(0.01).of(in_flight_drained_at + 1)
+        expect(described_class).to have_received(:sleep).with(a_value_within(0.5).of(2))
+      end
+    end
+
+    context 'when the bucket is created concurrently' do
+      it 'reserves on top of the newly created bucket once the other session commits' do
+        allow(described_class).to receive(:sleep)
+        in_other_transaction("INSERT INTO delayed_limits (purpose, drained_at) VALUES ('#{purpose}', statement_timestamp() + interval '2 seconds')")
+        created_drained_at = drained_at_epoch(other_session)
+        thread = within_limit_blocked_in_background
+        other_session.execute('COMMIT')
+
+        expect(thread.value).to eq(:yielded)
+        expect(drained_at_epoch).to be_within(0.01).of(created_drained_at + 1)
+        expect(described_class).to have_received(:sleep).with(a_value_within(0.5).of(2))
+      end
+
+      it 'creates the bucket itself if the other session rolls back' do
+        in_other_transaction("INSERT INTO delayed_limits (purpose, drained_at) VALUES ('#{purpose}', statement_timestamp() + interval '1 hour')")
+        thread = within_limit_blocked_in_background
+        other_session.execute('ROLLBACK')
+
+        expect(thread.value).to eq(:yielded)
+        expect(drained_at_epoch).to be_within(1).of(Time.now.utc.to_f + 1)
+      end
+    end
+  end
+
   describe '.register!' do
     around do |example|
       original_limits = described_class.limits.dup

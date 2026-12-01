@@ -293,7 +293,9 @@ QueryUnderTest = Struct.new(:sql, :connection) do
     end
 
     # basic formatting for easier git diffing
-    fmt.gsub(/ (SELECT|FROM|WHERE|GROUP BY|ORDER BY) /) { "\n  #{Regexp.last_match(1).strip} " }
+    fmt.gsub(/(?<!EPOCH) (SELECT|FROM|WHERE|GROUP BY|ORDER BY|SET|ON CONFLICT|RETURNING|UNION ALL) /) { "\n  #{Regexp.last_match(1).strip} " }
+      # one line per common table expression
+      .gsub(/\), (\w+) AS \(/) { "),\n#{Regexp.last_match(1)} AS (" }
       .gsub(/ (AND|OR) /) { "\n    #{Regexp.last_match(1).strip} " }
       # normalize and truncate 'AS' names/aliases (changes across Rails versions)
       .gsub(/AS ("|`)?(\w+)("|`)?/) { "AS #{Regexp.last_match(2)[0...63]}" }
@@ -318,7 +320,10 @@ QueryUnderTest = Struct.new(:sql, :connection) do
     connection.execute("SET enable_hashagg = off")
     connection.execute("SET enable_incremental_sort = off")
     connection.execute("SET plan_cache_mode TO force_generic_plan")
-    connection.execute("EXPLAIN (VERBOSE) #{sql}").values.flatten.join("\n")
+    connection.transaction do
+      connection.execute("SET LOCAL intervalstyle = iso_8601") # (as Rails 6.1+ sets on connect)
+      connection.execute("EXPLAIN (VERBOSE) #{sql}").values.flatten.join("\n")
+    end
   ensure
     connection.execute("RESET plan_cache_mode")
     connection.execute("RESET enable_incremental_sort")

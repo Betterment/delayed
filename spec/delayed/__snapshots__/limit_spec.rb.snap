@@ -1,0 +1,59 @@
+snapshots["generates the expected postgresql query 1"] = <<-SNAP
+WITH reserved AS (UPDATE delayed_limits
+  SET drained_at = GREATEST(statement_timestamp(), delayed_limits.drained_at) + 'PT0.6S'
+  WHERE delayed_limits.purpose = 'test_bucket'
+    AND delayed_limits.drained_at - statement_timestamp() <= 'PT5S'
+  RETURNING EXTRACT(EPOCH FROM (delayed_limits.drained_at - statement_timestamp() - 'PT0.6S')) AS wait),
+created AS (INSERT INTO delayed_limits (purpose, drained_at)
+  SELECT 'test_bucket', statement_timestamp() + 'PT0.6S'
+  WHERE NOT EXISTS (SELECT 1
+  FROM delayed_limits
+  WHERE purpose = 'test_bucket')
+  ON CONFLICT (purpose) DO UPDATE
+  SET drained_at = GREATEST(statement_timestamp(), delayed_limits.drained_at) + 'PT0.6S'
+  WHERE delayed_limits.drained_at - statement_timestamp() <= 'PT5S'
+  RETURNING EXTRACT(EPOCH FROM (delayed_limits.drained_at - statement_timestamp() - 'PT0.6S')) AS wait)
+  SELECT wait
+  FROM reserved
+  UNION ALL SELECT wait
+  FROM created
+SNAP
+
+snapshots["generates the expected postgresql query plan 1"] = <<-SNAP
+Append  (cost=...)
+  CTE reserved
+    ->  Update on public.delayed_limits  (cost=...)
+          Output: EXTRACT(epoch FROM (((delayed_limits.drained_at)::timestamp with time zone - statement_timestamp()) - 'PT0.6S'::interval))
+          ->  Index Scan using delayed_limits_pkey on public.delayed_limits  (cost=...)
+                Output: (GREATEST(statement_timestamp(), (delayed_limits.drained_at)::timestamp with time zone) + 'PT0.6S'::interval), delayed_limits.ctid
+                Index Cond: ((delayed_limits.purpose)::text = 'test_bucket'::text)
+                Filter: (((delayed_limits.drained_at)::timestamp with time zone - statement_timestamp()) <= 'PT5S'::interval)
+  CTE created
+    ->  Insert on public.delayed_limits delayed_limits_2  (cost=...)
+          Output: EXTRACT(epoch FROM (((delayed_limits_2.drained_at)::timestamp with time zone - statement_timestamp()) - 'PT0.6S'::interval))
+          Conflict Resolution: UPDATE
+          Conflict Arbiter Indexes: delayed_limits_pkey
+          Conflict Filter: (((delayed_limits_2.drained_at)::timestamp with time zone - statement_timestamp()) <= 'PT5S'::interval)
+          InitPlan 2
+            ->  Index Only Scan using delayed_limits_pkey on public.delayed_limits delayed_limits_1  (cost=...)
+                  Index Cond: (delayed_limits_1.purpose = 'test_bucket'::text)
+          ->  Result  (cost=...)
+                Output: 'test_bucket'::character varying, (statement_timestamp() + 'PT0.6S'::interval)
+                One-Time Filter: (NOT (InitPlan 2).col1)
+  ->  CTE Scan on reserved  (cost=...)
+        Output: reserved.wait
+  ->  CTE Scan on created  (cost=...)
+        Output: created.wait
+SNAP
+
+snapshots["generates the expected sqlite3 query 1"] = <<-SNAP
+INSERT INTO delayed_limits (purpose, drained_at) VALUES ('test_bucket', strftime('%Y-%m-%d %H:%M:%f', julianday('now') + 6.944444444444444e-06))
+  ON CONFLICT (purpose) DO UPDATE
+  SET drained_at = strftime('%Y-%m-%d %H:%M:%f', MAX(julianday('now'), julianday(delayed_limits.drained_at)) + 6.944444444444444e-06)
+  WHERE julianday(delayed_limits.drained_at) - julianday('now') <= 5.787037037037037e-05
+  RETURNING (julianday(drained_at) - julianday('now') - 6.944444444444444e-06) * 86400.0 AS wait
+SNAP
+
+snapshots["generates the expected sqlite3 query plan 1"] = <<-SNAP
+
+SNAP
