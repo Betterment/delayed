@@ -189,7 +189,7 @@ module Delayed
     def max_original_age_grouped
       return {} unless Job.original_run_at_assignable?
 
-      pending_original_run_at.transform_values { |j| time_ago(db_now(j), j.original_run_at) }
+      pending_counts.transform_values { |j| time_ago(db_now(j), j.original_run_at) }
     end
 
     def original_alert_age_percent_grouped
@@ -230,15 +230,14 @@ module Delayed
         claimable_count: [:sum, case_when(Job.claimable_clause.to_sql)],
         locked_at: [:min, case_when(Job.claimed_clause.to_sql, 'locked_at')],
         run_at: [:min, case_when(Job.claimable_clause.to_sql, 'run_at')],
+        **original_run_at_aggregate,
       )
     end
 
-    def pending_original_run_at
-      @memo[:pending_original_run_at] ||= grouped_query(
-        jobs.pending,
-        include_db_time: true,
-        original_run_at: [:min, case_when(Job.claimable_clause.to_sql, 'COALESCE(original_run_at, run_at)')],
-      )
+    def original_run_at_aggregate
+      return {} unless Job.original_run_at_assignable?
+
+      { original_run_at: [:min, case_when(Job.claimable_clause.to_sql, 'COALESCE(original_run_at, run_at)')] }
     end
 
     def failed_counts

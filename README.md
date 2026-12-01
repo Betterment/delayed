@@ -451,8 +451,9 @@ used to pick up jobs.
 - **delayed.job.original_alert_age_percent** - like `alert_age_percent`, but based on
 `max_original_age`, and not capped at 100.
 
-Both are always zero when the `original_run_at` column does not exist. Their query is not
-covered by `idx_delayed_jobs_live`.
+Both are always zero when the `original_run_at` column does not exist. When it does, the
+`max_age` query also reads `original_run_at`, so on MySQL it is no longer covered by
+`idx_delayed_jobs_live`.
 
 All of these events may be subscribed to via a single regular expression (again, in your application
 config or in an initializer):
