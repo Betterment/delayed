@@ -513,6 +513,7 @@ SELECT SUM(claimed_count) AS claimed_count,
        SUM(claimable_count) AS claimable_count,
        MIN(locked_at) AS locked_at,
        MIN(run_at) AS run_at,
+       MIN(original_run_at) AS original_run_at,
        UTC_TIMESTAMP() AS db_now_utc,
        CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
        queue AS queue
@@ -521,7 +522,9 @@ SELECT SUM(claimed_count) AS claimed_count,
     OR `delayed_jobs`.`locked_at` < '2025-11-10 16:59:43') THEN 1 ELSE 0 END) AS claimable_count,
        MIN(CASE WHEN `delayed_jobs`.`locked_at` >= '2025-11-10 16:59:43' THEN locked_at ELSE NULL END) AS locked_at,
        MIN(CASE WHEN (`delayed_jobs`.`locked_at` IS NULL
-    OR `delayed_jobs`.`locked_at` < '2025-11-10 16:59:43') THEN run_at ELSE NULL END) AS run_at
+    OR `delayed_jobs`.`locked_at` < '2025-11-10 16:59:43') THEN run_at ELSE NULL END) AS run_at,
+       MIN(CASE WHEN (`delayed_jobs`.`locked_at` IS NULL
+    OR `delayed_jobs`.`locked_at` < '2025-11-10 16:59:43') THEN COALESCE(original_run_at, run_at) ELSE NULL END) AS original_run_at
   FROM `delayed_jobs`
   WHERE `delayed_jobs`.`failed_at` IS NULL
     AND `delayed_jobs`.`run_at` <= '2025-11-10 17:20:13'
@@ -534,8 +537,7 @@ SELECT SUM(claimed_count) AS claimed_count,
             -> Materialize  (cost=...)
                 -> Table scan on <temporary>
                     -> Aggregate using temporary table
-                        -> Filter: ((delayed_jobs.failed_at is null) and (delayed_jobs.run_at <= TIMESTAMP'2025-11-10 17:20:13'))  (cost=...)
-                            -> Covering index lookup on delayed_jobs using idx_delayed_jobs_live (failed_at = NULL)  (cost=...)
+                        -> Index lookup on delayed_jobs using idx_delayed_jobs_live (failed_at = NULL), with index condition: ((delayed_jobs.failed_at is null) and (delayed_jobs.run_at <= TIMESTAMP'2025-11-10 17:20:13'))  (cost=...)
 ---
 -- QUERIES FOR `erroring_count`:
 ---------------------------------
@@ -556,6 +558,12 @@ SELECT SUM(claimed_count) AS claimed_count,
 ---------------------------------
 -- (no new queries)
 -- QUERIES FOR `alert_age_percent`:
+---------------------------------
+-- (no new queries)
+-- QUERIES FOR `max_original_age`:
+---------------------------------
+-- (no new queries)
+-- QUERIES FOR `original_alert_age_percent`:
 ---------------------------------
 -- (no new queries)
 SNAP
@@ -612,6 +620,7 @@ SELECT SUM(claimed_count) AS claimed_count,
        SUM(claimable_count) AS claimable_count,
        MIN(locked_at) AS locked_at,
        MIN(run_at) AS run_at,
+       MIN(original_run_at) AS original_run_at,
        UTC_TIMESTAMP() AS db_now_utc,
        CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
        queue AS queue
@@ -620,7 +629,9 @@ SELECT SUM(claimed_count) AS claimed_count,
     OR `delayed_jobs`.`locked_at` < '2025-11-10 16:59:43') THEN 1 ELSE 0 END) AS claimable_count,
        MIN(CASE WHEN `delayed_jobs`.`locked_at` >= '2025-11-10 16:59:43' THEN locked_at ELSE NULL END) AS locked_at,
        MIN(CASE WHEN (`delayed_jobs`.`locked_at` IS NULL
-    OR `delayed_jobs`.`locked_at` < '2025-11-10 16:59:43') THEN run_at ELSE NULL END) AS run_at
+    OR `delayed_jobs`.`locked_at` < '2025-11-10 16:59:43') THEN run_at ELSE NULL END) AS run_at,
+       MIN(CASE WHEN (`delayed_jobs`.`locked_at` IS NULL
+    OR `delayed_jobs`.`locked_at` < '2025-11-10 16:59:43') THEN COALESCE(original_run_at, run_at) ELSE NULL END) AS original_run_at
   FROM `delayed_jobs`
   WHERE `delayed_jobs`.`failed_at` IS NULL
     AND `delayed_jobs`.`run_at` <= '2025-11-10 17:20:13'
@@ -655,6 +666,12 @@ SELECT SUM(claimed_count) AS claimed_count,
 ---------------------------------
 -- (no new queries)
 -- QUERIES FOR `alert_age_percent`:
+---------------------------------
+-- (no new queries)
+-- QUERIES FOR `max_original_age`:
+---------------------------------
+-- (no new queries)
+-- QUERIES FOR `original_alert_age_percent`:
 ---------------------------------
 -- (no new queries)
 SNAP
