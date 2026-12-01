@@ -437,21 +437,22 @@ An additional _experimental_ metric is available, intended for use with applicat
 - **delayed.job.alert_age_percent** - the _percent_ to which the oldest job has reached the "age alert"
 threshold. (See the [Alerting Threshholds](#priority-based-alerting-threshholds) section above.)
 
-#### Monitoring deadlines with `run_by`
+#### Monitoring from the original `run_at`
 
 Retries move a job's `run_at` forward (and ActiveJob's `retry_on` enqueues a new row), so
 `max_age` and `alert_age_percent` restart from zero each time a job is retried. To keep
-tracking against the original deadline, apply the optional `run_by` migration (see
-[Database Setup](#database-setup)). Each job is then enqueued with
-`run_by = run_at + alert_age` (see [Alerting Threshholds](#priority-based-alerting-threshholds)),
-which is kept across retries, including ActiveJob retries. It can also be set explicitly
-(e.g. `MyJob.set(run_by: 1.hour.from_now).perform_later`). The column is not used to pick up jobs.
+measuring from when a job was first due, apply the optional `original_run_at` migration (see
+[Database Setup](#database-setup)). Each job then records its initial `run_at` in
+`original_run_at`, which is kept across retries, including ActiveJob retries. The column is not
+used to pick up jobs.
 
-- **delayed.job.max_overdue_age** - how long the most overdue job has been past its `run_by`,
-including future-scheduled and locked jobs (excludes failed jobs). This is always zero when the
-`run_by` column does not exist.
+- **delayed.job.max_original_age** - like `max_age`, but measured from `original_run_at`
+(falling back to `run_at` for jobs enqueued before the migration).
+- **delayed.job.original_alert_age_percent** - like `alert_age_percent`, but based on
+`max_original_age`, and not capped at 100.
 
-This metric's query is not covered by `idx_delayed_jobs_live`.
+Both are always zero when the `original_run_at` column does not exist. Their query is not
+covered by `idx_delayed_jobs_live`.
 
 All of these events may be subscribed to via a single regular expression (again, in your application
 config or in an initializer):

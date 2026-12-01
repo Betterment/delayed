@@ -46,8 +46,10 @@ module Delayed
     def before(record)
       # ActiveJob retries should use the row's current priority (it may have changed since enqueue):
       self.priority = record.priority.to_i if respond_to?(:priority=)
-      # ActiveJob retries are new rows, so they keep the original row's run_by:
-      self.provider_attributes = { run_by: record.run_by } if record.class.run_by_assignable? && record.run_by
+      # ActiveJob retries are new rows, so they carry over original_run_at:
+      if record.class.original_run_at_assignable? && record.original_run_at
+        self.provider_attributes = { original_run_at: record.original_run_at }
+      end
       # If a job is manually reset, we reset ActiveJob's execution log as well:
       reset_execution_log! if job_data.delete('terminated_at') && record.attempts.zero?
       super

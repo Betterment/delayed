@@ -117,35 +117,41 @@ GroupAggregate  (cost=...)
 -- QUERIES FOR `alert_age_percent`:
 ---------------------------------
 -- (no new queries)
--- QUERIES FOR `max_overdue_age`:
+-- QUERIES FOR `max_original_age`:
 ---------------------------------
-SELECT MIN(run_by) AS run_by,
+SELECT MIN(original_run_at) AS original_run_at,
        TIMEZONE('UTC', STATEMENT_TIMESTAMP()) AS db_now_utc,
        CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
        queue AS queue
-  FROM (SELECT \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\", MIN(run_by) AS run_by
+  FROM (SELECT \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\", MIN(CASE WHEN (\"delayed_jobs\".\"locked_at\" IS NULL
+    OR \"delayed_jobs\".\"locked_at\" < '2025-11-10 16:59:43') THEN COALESCE(original_run_at, run_at) ELSE NULL END) AS original_run_at
   FROM \"delayed_jobs\"
   WHERE \"delayed_jobs\".\"failed_at\" IS NULL
+    AND \"delayed_jobs\".\"run_at\" <= '2025-11-10 17:20:13'
   GROUP BY \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\") subquery
   GROUP BY CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END, \"queue\"
 
 GroupAggregate  (cost=...)
-  Output: min(subquery.run_by), timezone('UTC'::text, statement_timestamp()), (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue
+  Output: min(subquery.original_run_at), timezone('UTC'::text, statement_timestamp()), (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue
   Group Key: (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue
   ->  Sort  (cost=...)
-        Output: (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue, subquery.run_by
+        Output: (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue, subquery.original_run_at
         Sort Key: (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue
         ->  Subquery Scan on subquery  (cost=...)
-              Output: CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END, subquery.queue, subquery.run_by
+              Output: CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END, subquery.queue, subquery.original_run_at
               ->  GroupAggregate  (cost=...)
-                    Output: delayed_jobs.priority, delayed_jobs.queue, min(delayed_jobs.run_by)
+                    Output: delayed_jobs.priority, delayed_jobs.queue, min(CASE WHEN ((delayed_jobs.locked_at IS NULL) OR (delayed_jobs.locked_at < '2025-11-10 16:59:43'::timestamp without time zone)) THEN COALESCE(delayed_jobs.original_run_at, delayed_jobs.run_at) ELSE NULL::timestamp without time zone END)
                     Group Key: delayed_jobs.priority, delayed_jobs.queue
                     ->  Sort  (cost=...)
-                          Output: delayed_jobs.priority, delayed_jobs.queue, delayed_jobs.run_by
+                          Output: delayed_jobs.priority, delayed_jobs.queue, delayed_jobs.locked_at, delayed_jobs.original_run_at, delayed_jobs.run_at
                           Sort Key: delayed_jobs.priority, delayed_jobs.queue
                           ->  Index Scan using idx_delayed_jobs_live on public.delayed_jobs  (cost=...)
-                                Output: delayed_jobs.priority, delayed_jobs.queue, delayed_jobs.run_by
+                                Output: delayed_jobs.priority, delayed_jobs.queue, delayed_jobs.locked_at, delayed_jobs.original_run_at, delayed_jobs.run_at
+                                Index Cond: (delayed_jobs.run_at <= '2025-11-10 17:20:13'::timestamp without time zone)
 ---
+-- QUERIES FOR `original_alert_age_percent`:
+---------------------------------
+-- (no new queries)
 SNAP
 
 snapshots["[legacy index] runs the expected postgresql queries with the expected plans 1"] = <<-SNAP
@@ -273,36 +279,42 @@ GroupAggregate  (cost=...)
 -- QUERIES FOR `alert_age_percent`:
 ---------------------------------
 -- (no new queries)
--- QUERIES FOR `max_overdue_age`:
+-- QUERIES FOR `max_original_age`:
 ---------------------------------
-SELECT MIN(run_by) AS run_by,
+SELECT MIN(original_run_at) AS original_run_at,
        TIMEZONE('UTC', STATEMENT_TIMESTAMP()) AS db_now_utc,
        CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
        queue AS queue
-  FROM (SELECT \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\", MIN(run_by) AS run_by
+  FROM (SELECT \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\", MIN(CASE WHEN (\"delayed_jobs\".\"locked_at\" IS NULL
+    OR \"delayed_jobs\".\"locked_at\" < '2025-11-10 16:59:43') THEN COALESCE(original_run_at, run_at) ELSE NULL END) AS original_run_at
   FROM \"delayed_jobs\"
   WHERE \"delayed_jobs\".\"failed_at\" IS NULL
+    AND \"delayed_jobs\".\"run_at\" <= '2025-11-10 17:20:13'
   GROUP BY \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\") subquery
   GROUP BY CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END, \"queue\"
 
 GroupAggregate  (cost=...)
-  Output: min(subquery.run_by), timezone('UTC'::text, statement_timestamp()), (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue
+  Output: min(subquery.original_run_at), timezone('UTC'::text, statement_timestamp()), (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue
   Group Key: (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue
   ->  Sort  (cost=...)
-        Output: (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue, subquery.run_by
+        Output: (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue, subquery.original_run_at
         Sort Key: (CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END), subquery.queue
         ->  Subquery Scan on subquery  (cost=...)
-              Output: CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END, subquery.queue, subquery.run_by
+              Output: CASE WHEN (subquery.priority < 10) THEN 0 WHEN (subquery.priority < 20) THEN 10 WHEN (subquery.priority < 30) THEN 20 WHEN (subquery.priority >= 30) THEN 30 ELSE NULL::integer END, subquery.queue, subquery.original_run_at
               ->  GroupAggregate  (cost=...)
-                    Output: delayed_jobs.priority, delayed_jobs.queue, min(delayed_jobs.run_by)
+                    Output: delayed_jobs.priority, delayed_jobs.queue, min(CASE WHEN ((delayed_jobs.locked_at IS NULL) OR (delayed_jobs.locked_at < '2025-11-10 16:59:43'::timestamp without time zone)) THEN COALESCE(delayed_jobs.original_run_at, delayed_jobs.run_at) ELSE NULL::timestamp without time zone END)
                     Group Key: delayed_jobs.priority, delayed_jobs.queue
                     ->  Sort  (cost=...)
-                          Output: delayed_jobs.priority, delayed_jobs.queue, delayed_jobs.run_by
+                          Output: delayed_jobs.priority, delayed_jobs.queue, delayed_jobs.locked_at, delayed_jobs.original_run_at, delayed_jobs.run_at
                           Sort Key: delayed_jobs.priority, delayed_jobs.queue
                           ->  Index Scan using delayed_jobs_priority on public.delayed_jobs  (cost=...)
-                                Output: delayed_jobs.priority, delayed_jobs.queue, delayed_jobs.run_by
+                                Output: delayed_jobs.priority, delayed_jobs.queue, delayed_jobs.locked_at, delayed_jobs.original_run_at, delayed_jobs.run_at
+                                Index Cond: (delayed_jobs.run_at <= '2025-11-10 17:20:13'::timestamp without time zone)
                                 Filter: (delayed_jobs.failed_at IS NULL)
 ---
+-- QUERIES FOR `original_alert_age_percent`:
+---------------------------------
+-- (no new queries)
 SNAP
 
 snapshots["runs the expected sqlite3 queries with the expected plans 1"] = <<-SNAP
@@ -392,15 +404,17 @@ USE TEMP B-TREE FOR GROUP BY
 -- QUERIES FOR `alert_age_percent`:
 ---------------------------------
 -- (no new queries)
--- QUERIES FOR `max_overdue_age`:
+-- QUERIES FOR `max_original_age`:
 ---------------------------------
-SELECT MIN(run_by) AS run_by,
+SELECT MIN(original_run_at) AS original_run_at,
        CURRENT_TIMESTAMP AS db_now_utc,
        CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
        queue AS queue
-  FROM (SELECT \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\", MIN(run_by) AS run_by
+  FROM (SELECT \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\", MIN(CASE WHEN (\"delayed_jobs\".\"locked_at\" IS NULL
+    OR \"delayed_jobs\".\"locked_at\" < '2025-11-10 16:59:43') THEN COALESCE(original_run_at, run_at) ELSE NULL END) AS original_run_at
   FROM \"delayed_jobs\"
   WHERE \"delayed_jobs\".\"failed_at\" IS NULL
+    AND \"delayed_jobs\".\"run_at\" <= '2025-11-10 17:20:13'
   GROUP BY \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\") subquery
   GROUP BY CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END, \"queue\"
 
@@ -410,6 +424,9 @@ USE TEMP B-TREE FOR GROUP BY
 SCAN subquery
 USE TEMP B-TREE FOR GROUP BY
 ---
+-- QUERIES FOR `original_alert_age_percent`:
+---------------------------------
+-- (no new queries)
 SNAP
 
 snapshots["[legacy index] runs the expected sqlite3 queries with the expected plans 1"] = <<-SNAP
@@ -500,15 +517,17 @@ USE TEMP B-TREE FOR GROUP BY
 -- QUERIES FOR `alert_age_percent`:
 ---------------------------------
 -- (no new queries)
--- QUERIES FOR `max_overdue_age`:
+-- QUERIES FOR `max_original_age`:
 ---------------------------------
-SELECT MIN(run_by) AS run_by,
+SELECT MIN(original_run_at) AS original_run_at,
        CURRENT_TIMESTAMP AS db_now_utc,
        CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
        queue AS queue
-  FROM (SELECT \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\", MIN(run_by) AS run_by
+  FROM (SELECT \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\", MIN(CASE WHEN (\"delayed_jobs\".\"locked_at\" IS NULL
+    OR \"delayed_jobs\".\"locked_at\" < '2025-11-10 16:59:43') THEN COALESCE(original_run_at, run_at) ELSE NULL END) AS original_run_at
   FROM \"delayed_jobs\"
   WHERE \"delayed_jobs\".\"failed_at\" IS NULL
+    AND \"delayed_jobs\".\"run_at\" <= '2025-11-10 17:20:13'
   GROUP BY \"delayed_jobs\".\"priority\", \"delayed_jobs\".\"queue\") subquery
   GROUP BY CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END, \"queue\"
 
@@ -518,6 +537,9 @@ USE TEMP B-TREE FOR GROUP BY
 SCAN subquery
 USE TEMP B-TREE FOR GROUP BY
 ---
+-- QUERIES FOR `original_alert_age_percent`:
+---------------------------------
+-- (no new queries)
 SNAP
 
 snapshots["runs the expected mysql2 queries with the expected plans 1"] = <<-SNAP
@@ -617,26 +639,6 @@ SELECT SUM(claimed_count) AS claimed_count,
 -- QUERIES FOR `alert_age_percent`:
 ---------------------------------
 -- (no new queries)
--- QUERIES FOR `max_overdue_age`:
----------------------------------
-SELECT MIN(run_by) AS run_by,
-       UTC_TIMESTAMP() AS db_now_utc,
-       CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
-       queue AS queue
-  FROM (SELECT `delayed_jobs`.`priority`, `delayed_jobs`.`queue`, MIN(run_by) AS run_by
-  FROM `delayed_jobs`
-  WHERE `delayed_jobs`.`failed_at` IS NULL
-  GROUP BY `delayed_jobs`.`priority`, `delayed_jobs`.`queue`) subquery
-  GROUP BY CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END, `queue`
-
--> Table scan on <temporary>
-    -> Aggregate using temporary table
-        -> Table scan on subquery  (cost=...)
-            -> Materialize  (cost=...)
-                -> Table scan on <temporary>
-                    -> Aggregate using temporary table
-                        -> Index lookup on delayed_jobs using idx_delayed_jobs_live (failed_at = NULL), with index condition: (delayed_jobs.failed_at is null)  (cost=...)
----
 SNAP
 
 snapshots["[legacy index] runs the expected mysql2 queries with the expected plans 1"] = <<-SNAP
@@ -736,25 +738,4 @@ SELECT SUM(claimed_count) AS claimed_count,
 -- QUERIES FOR `alert_age_percent`:
 ---------------------------------
 -- (no new queries)
--- QUERIES FOR `max_overdue_age`:
----------------------------------
-SELECT MIN(run_by) AS run_by,
-       UTC_TIMESTAMP() AS db_now_utc,
-       CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END AS priority,
-       queue AS queue
-  FROM (SELECT `delayed_jobs`.`priority`, `delayed_jobs`.`queue`, MIN(run_by) AS run_by
-  FROM `delayed_jobs`
-  WHERE `delayed_jobs`.`failed_at` IS NULL
-  GROUP BY `delayed_jobs`.`priority`, `delayed_jobs`.`queue`) subquery
-  GROUP BY CASE WHEN priority < 10 THEN 0 WHEN priority < 20 THEN 10 WHEN priority < 30 THEN 20 WHEN priority >= 30 THEN 30 END, `queue`
-
--> Table scan on <temporary>
-    -> Aggregate using temporary table
-        -> Table scan on subquery  (cost=...)
-            -> Materialize  (cost=...)
-                -> Table scan on <temporary>
-                    -> Aggregate using temporary table
-                        -> Filter: (delayed_jobs.failed_at is null)  (cost=...)
-                            -> Table scan on delayed_jobs  (cost=...)
----
 SNAP

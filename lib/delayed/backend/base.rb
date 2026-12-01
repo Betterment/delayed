@@ -74,8 +74,8 @@ module Delayed
           column_names.include?('name')
         end
 
-        def run_by_assignable?
-          column_names.include?('run_by')
+        def original_run_at_assignable?
+          column_names.include?('original_run_at')
         end
 
         private

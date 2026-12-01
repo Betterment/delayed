@@ -13,7 +13,8 @@ module Delayed
       working_count
       workable_count
       alert_age_percent
-      max_overdue_age
+      max_original_age
+      original_alert_age_percent
     ).freeze
 
     cattr_accessor :sleep_delay, instance_writer: false, default: 60
@@ -185,10 +186,17 @@ module Delayed
       end
     end
 
-    def max_overdue_age_grouped
-      return {} unless Job.run_by_assignable?
+    def max_original_age_grouped
+      return {} unless Job.original_run_at_assignable?
 
-      live_run_by.transform_values { |j| time_ago(db_now(j), j.run_by) }
+      pending_original_run_at.transform_values { |j| time_ago(db_now(j), j.original_run_at) }
+    end
+
+    def original_alert_age_percent_grouped
+      max_original_age_grouped.each_with_object({}) do |(key, max_original_age), metrics|
+        alert_age = Priority.new(key.first).alert_age
+        metrics[key] = max_original_age / alert_age * 100 if alert_age
+      end
     end
 
     def workable_count_grouped
@@ -225,9 +233,12 @@ module Delayed
       )
     end
 
-    def live_run_by
-      @memo[:live_run_by] ||=
-        grouped_query(jobs.live, include_db_time: true, run_by: [:min, 'run_by'])
+    def pending_original_run_at
+      @memo[:pending_original_run_at] ||= grouped_query(
+        jobs.pending,
+        include_db_time: true,
+        original_run_at: [:min, case_when(Job.claimable_clause.to_sql, 'COALESCE(original_run_at, run_at)')],
+      )
     end
 
     def failed_counts

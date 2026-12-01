@@ -165,42 +165,28 @@ describe Delayed::Job do
       end
     end
 
-    context 'with a run_by column' do
+    context 'with an original_run_at column' do
       let(:later) { described_class.db_time_now + 5.minutes }
 
-      it "sets run_by to run_at plus the priority's alert age" do
-        job = described_class.enqueue SimpleJob.new, priority: :interactive, run_at: later
-        expect(job.reload.run_by).to be_within(1).of(later + 1.minute)
+      it 'sets original_run_at to run_at' do
+        job = described_class.enqueue SimpleJob.new, run_at: later
+        expect(job.reload.original_run_at).to be_within(1).of(later)
       end
 
-      it "uses the payload's alert age when defined" do
-        stub_const('AlertAgeJob', Class.new(SimpleJob) { def alert_age = 10.minutes })
-        job = described_class.enqueue AlertAgeJob.new, priority: :interactive, run_at: later
-        expect(job.reload.run_by).to be_within(1).of(later + 10.minutes)
-      end
-
-      it 'is able to set run_by' do
-        job = described_class.enqueue SimpleJob.new, run_at: later, run_by: later + 1.day
-        expect(job.reload.run_by).to be_within(1).of(later + 1.day)
-      end
-
-      it 'does not set run_by when the priority has no alert age' do
-        Delayed::Priority.names = { high: 0 }
-        job = described_class.enqueue SimpleJob.new
-        expect(job.reload.run_by).to be_nil
-      ensure
-        Delayed::Priority.names = nil
+      it 'is able to set original_run_at' do
+        job = described_class.enqueue SimpleJob.new, run_at: later, original_run_at: later - 1.day
+        expect(job.reload.original_run_at).to be_within(1).of(later - 1.day)
       end
     end
 
-    context 'without a run_by column' do
+    context 'without an original_run_at column' do
       before do
-        ActiveRecord::Schema.define { AddRunByToDelayedJobs.migrate(:down) }
+        ActiveRecord::Schema.define { AddOriginalRunAtToDelayedJobs.migrate(:down) }
         described_class.reset_column_information
       end
 
       after do
-        ActiveRecord::Schema.define { AddRunByToDelayedJobs.migrate(:up) }
+        ActiveRecord::Schema.define { AddOriginalRunAtToDelayedJobs.migrate(:up) }
         described_class.reset_column_information
       end
 

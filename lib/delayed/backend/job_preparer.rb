@@ -16,7 +16,7 @@ module Delayed
         set_created_at
         set_name
         handle_dst
-        set_run_by
+        set_original_run_at
         reject_stale_run_at
         handle_deprecation
         options
@@ -79,12 +79,8 @@ module Delayed
         end
       end
 
-      def set_run_by
-        return if options[:run_by] || !Job.run_by_assignable?
-
-        payload = options[:payload_object]
-        alert_age = payload.respond_to?(:alert_age) ? payload.alert_age : Priority.new(options[:priority]).alert_age
-        options[:run_by] = options[:run_at] + alert_age if alert_age
+      def set_original_run_at
+        options[:original_run_at] ||= options[:run_at] if Job.original_run_at_assignable?
       end
 
       def reject_stale_run_at
