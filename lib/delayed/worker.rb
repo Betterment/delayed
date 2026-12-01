@@ -78,7 +78,7 @@ module Delayed
 
       say format("#{count} jobs processed at %.4f j/s, %d failed", count / @realtime, @result.last) if count.positive?
 
-      interruptable_sleep(sleep_delay) if !replenish_threads && count < self.class.max_claims
+      instrument_sleep { interruptable_sleep(sleep_delay) } if !replenish_threads && count < self.class.max_claims
 
       reload! unless stop?
     end
@@ -279,11 +279,20 @@ module Delayed
     # when it resolves, and wait with `queue.pop(timeout: seconds)`. (Each `any_resolved_future`
     # call adds a callback to every running future, which accumulate until that job finishes.)
     def await_running(seconds)
-      if @running.empty?
-        interruptable_sleep(seconds)
-      else
-        Concurrent::Promises.any_resolved_future(*@running.values).wait(seconds)
+      return Concurrent::Promises.any_resolved_future(*@running.values).wait unless seconds
+
+      instrument_sleep do
+        if @running.empty?
+          interruptable_sleep(seconds)
+        else
+          Concurrent::Promises.any_resolved_future(*@running.values).wait(seconds)
+        end
       end
+    end
+
+    def instrument_sleep(&block)
+      tags = Delayed::Job.worker_tags(self).merge(reason: @found_work ? :pacing : :idle)
+      ActiveSupport::Notifications.instrument('delayed.worker.sleep', tags, &block)
     end
 
     def run_thread(job)
