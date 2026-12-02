@@ -34,8 +34,7 @@ describe Delayed::Worker do
       before do
         allow(Delayed.logger).to receive(:warn)
         subject.send(:stop) # prevent start from running more than one loop
-        allow(Delayed::Job).to receive(:reserve).and_return([])
-        allow(Delayed::Job).to receive(:connection_pool).and_return(connection_pool)
+        allow(Delayed::Job).to receive_messages(reserve: [], connection_pool: connection_pool)
         allow(Delayed::Job).to receive(:clear_locks!)
       end
 
