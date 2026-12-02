@@ -12,9 +12,11 @@ module Delayed
     include Runnable
 
     cattr_accessor :sleep_delay, instance_writer: false, default: 5
+    # TODO: Default to a positive interval in the next major release.
     cattr_accessor :min_reserve_interval, instance_writer: false, default: 0
     cattr_accessor :max_attempts, instance_writer: false, default: 25
-    cattr_accessor :max_claims, instance_writer: false, default: 5
+    cattr_accessor :max_claims, instance_writer: false, default: 5, instance_accessor: false
+    cattr_accessor :replenish_threads, instance_writer: false, default: false
     cattr_accessor :max_run_time, instance_writer: false, default: 20.minutes
     cattr_accessor :default_priority, instance_writer: false, default: 10
     cattr_accessor :delay_jobs, instance_writer: false, default: true
@@ -39,6 +41,10 @@ module Delayed
 
     def initialize
       @failed_reserve_count = 0
+      @running = {}
+      @reserved_at = -Float::INFINITY
+      @success_count = Concurrent::AtomicFixnum.new(0)
+      @failure_count = Concurrent::AtomicFixnum.new(0)
 
       # Reset lifecycle on the offhand chance that something lazily
       # triggered its creation before all plugins had been registered.
@@ -65,58 +71,40 @@ module Delayed
 
     def run!
       @realtime = Benchmark.realtime do
-        @result = work_off
+        @result = replenish_threads ? count_jobs { reserve_and_run(100) } : work_off
       end
 
       count = @result[0] + @result[1]
 
       say format("#{count} jobs processed at %.4f j/s, %d failed", count / @realtime, @result.last) if count.positive?
-      interruptable_sleep(self.class.sleep_delay) if count < max_claims
+
+      interruptable_sleep(sleep_delay) if !replenish_threads && count < self.class.max_claims
 
       reload! unless stop?
     end
 
     def on_exit!
+      wait_for_threads! # avoid clearing locks until threads have finished
       Delayed::Job.clear_locks!(self)
     end
 
     # Do num jobs and return stats on success/failure.
     # Exit early if interrupted.
     def work_off(num = 100)
-      success = Concurrent::AtomicFixnum.new(0)
-      total = 0
-
-      while total < num
-        start = clock_time
-        jobs = reserve_jobs
-        break if jobs.empty?
-
-        total += jobs.length
-        pool = Concurrent::FixedThreadPool.new(jobs.length)
-        jobs.each do |job|
-          pool.post do
-            self.class.lifecycle.run_callbacks(:thread, self) do
-              success.increment if perform(job)
-            rescue DeserializationError => e
-              handle_unrecoverable_error(job, e)
-            rescue Exception => e # rubocop:disable Lint/RescueException
-              handle_erroring_job(job, e)
-            end
-          rescue Exception => e # rubocop:disable Lint/RescueException
-            say "Job thread crashed with #{e.class.name}: #{e.message}", 'error'
-          end
-        end
-
-        pool.shutdown
-        pool.wait_for_termination
-
-        break if stop? # leave if we're exiting
-
-        elapsed = clock_time - start
-        interruptable_sleep(self.class.min_reserve_interval - elapsed)
+      @reserved_at = -Float::INFINITY # (start reserving right away)
+      count_jobs do
+        reserve_and_run(num)
+      ensure
+        wait_for_threads!
       end
+    end
 
-      [success.value, total - success.value]
+    def current_job_ids
+      @running.keys
+    end
+
+    def max_claims
+      self.class.max_claims - @running.size
     end
 
     def perform(job)
@@ -229,6 +217,84 @@ module Delayed
       raise FatalBackendError if @failed_reserve_count >= 10
 
       []
+    end
+
+    # Reserves (and starts running) up to num jobs, returning early once the queue comes up empty or the
+    # worker is stopping. Jobs that are still running when it returns keep running (for the next call to wait on).
+    def reserve_and_run(num)
+      reserved = 0
+      while reserved < num && await_reserve
+        @reserved_at = clock_time
+        jobs = reserve_jobs
+        @found_work = jobs.any?
+        break unless @found_work
+
+        reserved += jobs.length
+        jobs.each { |job| @running[job.id] = run_thread(job) }
+      end
+    end
+
+    # Waits until the worker may reserve more jobs (returning true), or is stopping (returning false).
+    def await_reserve
+      until stop?
+        @running.reject! { |_, future| future.resolved? }
+        wait = seconds_until_reserve
+        return true if wait && wait <= 0
+
+        await_running(wait)
+      end
+      false
+    end
+
+    def wait_for_threads!
+      @running.each_value(&:wait)
+      @running.clear
+    end
+
+    # Returns the [success, failure] counts of the jobs that finished while the block ran.
+    def count_jobs
+      before = [@success_count.value, @failure_count.value]
+      yield
+      [@success_count.value - before[0], @failure_count.value - before[1]]
+    end
+
+    # A worker waits out the min_reserve_interval after a reserve that found jobs, and the sleep_delay
+    # after one that found none. (Returns nil while it has no free threads to reserve jobs for.)
+    def seconds_until_reserve
+      in_flight = @running.size
+      return if in_flight >= self.class.max_claims || (in_flight.positive? && !replenish_threads)
+
+      interval = min_reserve_interval
+      interval = [sleep_delay, interval].max unless @found_work
+      @reserved_at + interval - clock_time
+    end
+
+    # TODO: Once we require Ruby >= 3.2, have each job's future push its ID onto a per-worker Queue
+    # when it resolves, and wait with `queue.pop(timeout: seconds)`. (Each `any_resolved_future`
+    # call adds a callback to every running future, which accumulate until that job finishes.)
+    def await_running(seconds)
+      if @running.empty?
+        interruptable_sleep(seconds)
+      else
+        Concurrent::Promises.any_resolved_future(*@running.values).wait(seconds)
+      end
+    end
+
+    def run_thread(job)
+      Concurrent::Promises.future_on(Concurrent::SimpleExecutorService.new) do # a fresh thread per job
+        succeeded = false
+        self.class.lifecycle.run_callbacks(:thread, self) do
+          succeeded = perform(job)
+        rescue DeserializationError => e
+          handle_unrecoverable_error(job, e)
+        rescue Exception => e # rubocop:disable Lint/RescueException
+          handle_erroring_job(job, e)
+        end
+      rescue Exception => e # rubocop:disable Lint/RescueException
+        say "Job thread crashed with #{e.class.name}: #{e.message}", 'error'
+      ensure
+        (succeeded ? @success_count : @failure_count).increment
+      end
     end
 
     def reload!

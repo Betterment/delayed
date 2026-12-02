@@ -33,8 +33,10 @@ describe 'rake' do
         Delayed::Worker.max_priority = 101
         Delayed::Worker.queues = %w(a b c)
         Delayed::Worker.sleep_delay = 1.5
+        Delayed::Worker.min_reserve_interval = 2.5
         Delayed::Worker.read_ahead = 100
         Delayed::Worker.max_claims = 10
+        Delayed::Worker.replenish_threads = true
       end
 
       it 'does not override them' do
@@ -44,8 +46,10 @@ describe 'rake' do
         expect(Delayed::Worker.max_priority).to eq 101
         expect(Delayed::Worker.queues).to eq %w(a b c)
         expect(Delayed::Worker.sleep_delay).to eq 1.5
+        expect(Delayed::Worker.min_reserve_interval).to eq 2.5
         expect(Delayed::Worker.read_ahead).to eq 100
         expect(Delayed::Worker.max_claims).to eq 10
+        expect(Delayed::Worker.replenish_threads).to be true
       end
     end
 
@@ -55,8 +59,10 @@ describe 'rake' do
         stub_env('MAX_PRIORITY', '8')
         stub_env('QUEUES', 'foo,bar')
         stub_env('SLEEP_DELAY', '1')
+        stub_env('MIN_RESERVE_INTERVAL', '0.5')
         stub_env('READ_AHEAD', '3')
         stub_env('MAX_CLAIMS', '3')
+        stub_env('REPLENISH_THREADS', 'true')
       end
 
       it 'sets the worker config' do
@@ -65,8 +71,22 @@ describe 'rake' do
           .and change { Delayed::Worker.max_priority }.from(nil).to(8)
           .and change { Delayed::Worker.queues }.from([]).to(%w(foo bar))
           .and change { Delayed::Worker.sleep_delay }.from(TEST_SLEEP_DELAY).to(1)
+          .and change { Delayed::Worker.min_reserve_interval }.from(TEST_MIN_RESERVE_INTERVAL).to(0.5)
           .and change { Delayed::Worker.read_ahead }.from(5).to(3)
           .and change { Delayed::Worker.max_claims }.from(5).to(3)
+          .and change { Delayed::Worker.replenish_threads }.from(false).to(true)
+      end
+    end
+
+    context 'when REPLENISH_THREADS is set to false' do
+      before do
+        Delayed::Worker.replenish_threads = true
+        stub_env('REPLENISH_THREADS', 'false')
+      end
+
+      it 'disables it' do
+        expect { Rake.application.invoke_task('delayed:work') }
+          .to change { Delayed::Worker.replenish_threads }.from(true).to(false)
       end
     end
   end
@@ -87,8 +107,10 @@ describe 'rake' do
         stub_env('MAX_PRIORITY', '8')
         stub_env('QUEUE', 'foo')
         stub_env('SLEEP_DELAY', '1')
+        stub_env('MIN_RESERVE_INTERVAL', '0.5')
         stub_env('READ_AHEAD', '3')
         stub_env('MAX_CLAIMS', '3')
+        stub_env('REPLENISH_THREADS', 'true')
       end
 
       it 'sets the worker config' do
@@ -97,8 +119,10 @@ describe 'rake' do
           .and change { Delayed::Worker.max_priority }.from(nil).to(8)
           .and change { Delayed::Worker.queues }.from([]).to(%w(foo))
           .and change { Delayed::Worker.sleep_delay }.from(TEST_SLEEP_DELAY).to(1)
+          .and change { Delayed::Worker.min_reserve_interval }.from(TEST_MIN_RESERVE_INTERVAL).to(0.5)
           .and change { Delayed::Worker.read_ahead }.from(5).to(3)
           .and change { Delayed::Worker.max_claims }.from(5).to(3)
+          .and change { Delayed::Worker.replenish_threads }.from(false).to(true)
       end
     end
   end

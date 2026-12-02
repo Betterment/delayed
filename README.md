@@ -513,9 +513,14 @@ Delayed::Worker.read_ahead = 5
 # If a worker finds no jobs, it will sleep this number of seconds in between attempts:
 Delayed::Worker.sleep_delay = 5
 
-# Until version 1.0, the worker will not sleep at all between attemps if it finds jobs.
-# This can be configured by setting the minimum reserve interval:
+# By default, a worker that finds jobs will not sleep at all before its next attempt. This can be
+# configured by setting a minimum reserve interval (which will default to a positive interval in
+# the next major release):
 Delayed::Worker.min_reserve_interval = 0.5 # seconds
+
+# By default, a worker waits for all of its claimed jobs to finish before claiming more.
+# A replenishment strategy is available and will default to `true` in the next major release:
+Delayed::Worker.replenish_threads = false
 ```
 
 If a job fails, it will be rerun up to 25 times (with an exponential back-off). Jobs will also

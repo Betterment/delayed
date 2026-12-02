@@ -7,6 +7,7 @@ module Delayed
     scope :min_priority, ->(priority) { where(arel_table[:priority].gteq(priority)) if priority }
     scope :max_priority, ->(priority) { where(arel_table[:priority].lteq(priority)) if priority }
     scope :for_queues, ->(queues) { where(queue: queues) if queues.any? }
+    scope :excluding_ids, ->(ids) { where.not(id: ids) if ids.any? }
 
     # high-level queue states (live => erroring => failed)
     scope :live, -> { where(failed_at: nil) }
@@ -30,6 +31,7 @@ module Delayed
     scope :claimable_by, ->(worker, as_of = db_time_now) {
       claimable(as_of)
         .or(claimed_by(worker, as_of))
+        .excluding_ids(worker.current_job_ids)
         .min_priority(worker.min_priority)
         .max_priority(worker.max_priority)
         .for_queues(worker.queues)
@@ -207,7 +209,7 @@ module Delayed
       {
         min_priority: worker.min_priority,
         max_priority: worker.max_priority,
-        max_claims: worker.max_claims,
+        max_claims: Worker.max_claims,
         read_ahead: worker.read_ahead,
         queues: worker.queues,
         table: table_name,
