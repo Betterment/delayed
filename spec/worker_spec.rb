@@ -115,6 +115,36 @@ describe Delayed::Worker do
       end
     end
 
+    context 'when it sleeps both between reservations and once the queue comes up empty' do
+      let(:max_claims) { 2 }
+      let(:sleeps) { [] }
+
+      before { described_class.min_reserve_interval = 0.1 }
+
+      around do |example|
+        subscriber = ActiveSupport::Notifications.subscribe('delayed.worker.sleep') { |*, payload| sleeps << payload }
+        example.run
+      ensure
+        ActiveSupport::Notifications.unsubscribe(subscriber)
+      end
+
+      it 'instruments each sleep, with the reason it is sleeping' do
+        subject.run!
+        expect(sleeps.pluck(:reason)).to eq %i(pacing idle)
+        expect(sleeps.first).to include(worker: subject, max_claims: 2)
+      end
+
+      context 'when replenish_threads is enabled' do
+        before { described_class.replenish_threads = true }
+
+        it 'instruments each sleep, with the reason it is sleeping' do
+          2.times { subject.run! }
+          expect(sleeps.pluck(:reason).uniq).to eq %i(pacing idle) # (a job finishing may cut a pacing sleep short)
+          expect(sleeps.first).to include(worker: subject, max_claims: 2)
+        end
+      end
+    end
+
     context 'when a job is still running once it has reserved enough jobs' do
       let(:max_claims) { 3 }
 

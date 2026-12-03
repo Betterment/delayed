@@ -312,9 +312,12 @@ The following events will be emitted automatically by workers as jobs are reserv
 - **delayed.job.failure** - an event indicating that a job has permanently failed (no duration attached)
 - **delayed.job.enqueue** - an event measuring the time it takes to enqueue one or more jobs (fires once per `Delayed::Job.enqueue` call and once per `perform_all_later` / `enqueue_all` batch)
 - **delayed.worker.reserve_jobs** - an event measuring the duration of the job "pickup query"
+- **delayed.worker.sleep** - an event measuring the time a worker waits before its next pickup query
 
 The "run", "error", and "failure" events will include a `:job` argument in the event's payload,
-providing access to the job instance. The "enqueue" event will include a `:jobs` array.
+providing access to the job instance. The "enqueue" event will include a `:jobs` array. The "sleep"
+event will include a `:reason` for the wait: `:pacing` (the worker found jobs the last time it
+looked) or `:idle` (it found none).
 
 ```ruby
 ActiveSupport::Notifications.subscribe('delayed.job.run') do |*args|
