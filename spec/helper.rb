@@ -97,6 +97,7 @@ ActiveRecord::Schema.define do
     run_migration(AddRunAtAndNameNotNullCheck)
     run_migration(ValidateRunAtAndNameNotNull)
     run_migration(CreateDelayedLimits)
+    run_migration(AddOriginalRunAtToDelayedJobs)
 
     # Test that these index migrations can be re-applied idempotently.
     # (In case identical indexes had been manually applied previously.)

@@ -87,6 +87,14 @@ RSpec.describe Delayed::Monitor do
         .and emit_notification("delayed.job.alert_age_percent").with_payload(default_payload.merge(priority: 'user_visible')).approximately.with_value(0)
         .and emit_notification("delayed.job.alert_age_percent").with_payload(default_payload.merge(priority: 'eventual')).approximately.with_value(0)
         .and emit_notification("delayed.job.alert_age_percent").with_payload(default_payload.merge(priority: 'reporting')).approximately.with_value(0)
+        .and emit_notification("delayed.job.max_original_age").with_payload(default_payload.merge(priority: 'interactive')).approximately.with_value(0)
+        .and emit_notification("delayed.job.max_original_age").with_payload(default_payload.merge(priority: 'user_visible')).approximately.with_value(0)
+        .and emit_notification("delayed.job.max_original_age").with_payload(default_payload.merge(priority: 'eventual')).approximately.with_value(0)
+        .and emit_notification("delayed.job.max_original_age").with_payload(default_payload.merge(priority: 'reporting')).approximately.with_value(0)
+        .and emit_notification("delayed.job.original_alert_age_percent").with_payload(default_payload.merge(priority: 'interactive')).approximately.with_value(0)
+        .and emit_notification("delayed.job.original_alert_age_percent").with_payload(default_payload.merge(priority: 'user_visible')).approximately.with_value(0)
+        .and emit_notification("delayed.job.original_alert_age_percent").with_payload(default_payload.merge(priority: 'eventual')).approximately.with_value(0)
+        .and emit_notification("delayed.job.original_alert_age_percent").with_payload(default_payload.merge(priority: 'reporting')).approximately.with_value(0)
     end
 
     context 'when named priorities are customized' do
@@ -120,6 +128,10 @@ RSpec.describe Delayed::Monitor do
           .and emit_notification("delayed.job.max_lock_age").with_payload(default_payload.merge(priority: 'low')).approximately.with_value(0)
           .and emit_notification("delayed.job.alert_age_percent").with_payload(default_payload.merge(priority: 'high')).with_value(0)
           .and emit_notification("delayed.job.alert_age_percent").with_payload(default_payload.merge(priority: 'low')).with_value(0)
+          .and emit_notification("delayed.job.max_original_age").with_payload(default_payload.merge(priority: 'high')).approximately.with_value(0)
+          .and emit_notification("delayed.job.max_original_age").with_payload(default_payload.merge(priority: 'low')).approximately.with_value(0)
+          .and emit_notification("delayed.job.original_alert_age_percent").with_payload(default_payload.merge(priority: 'high')).with_value(0)
+          .and emit_notification("delayed.job.original_alert_age_percent").with_payload(default_payload.merge(priority: 'low')).with_value(0)
       end
     end
 
@@ -470,6 +482,39 @@ RSpec.describe Delayed::Monitor do
             .to emit_notification("delayed.job.locked_count").with_payload(payload).with_value(1)
             .and emit_notification("delayed.job.workable_count").with_payload(payload).with_value(1)
             .and emit_notification("delayed.job.max_age").with_payload(payload).approximately.with_value(30.seconds)
+        end
+      end
+    end
+
+    context 'when jobs have been retried' do
+      let(:payload) { default_payload.merge(priority: 'interactive') }
+      let(:base_attributes) do
+        {
+          priority: 0,
+          queue: 'default',
+          handler: "--- !ruby/object:SimpleJob\n",
+          name: 'SimpleJob',
+          attempts: 1,
+        }
+      end
+
+      let!(:workable_job) { Delayed::Job.create! base_attributes.merge(run_at: now - 30.seconds, original_run_at: now - 2.minutes) }
+      let!(:future_job) { Delayed::Job.create! base_attributes.merge(run_at: now + 1.hour, original_run_at: now - 1.hour) }
+
+      it 'reports the original metrics from original_run_at for workable jobs only' do
+        expect { subject.run! }
+          .to emit_notification("delayed.job.max_age").with_payload(payload).approximately.with_value(30.seconds)
+          .and emit_notification("delayed.job.alert_age_percent").with_payload(payload).approximately.with_value(50)
+          .and emit_notification("delayed.job.max_original_age").with_payload(payload).approximately.with_value(2.minutes)
+          .and emit_notification("delayed.job.original_alert_age_percent").with_payload(payload).approximately.with_value(200)
+      end
+
+      context 'when a workable job has no original_run_at' do
+        let!(:legacy_job) { Delayed::Job.create! base_attributes.merge(run_at: now - 5.minutes, original_run_at: nil) }
+
+        it 'falls back to its run_at' do
+          expect { subject.run! }
+            .to emit_notification("delayed.job.max_original_age").with_payload(payload).approximately.with_value(5.minutes)
         end
       end
     end

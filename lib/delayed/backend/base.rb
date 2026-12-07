@@ -74,6 +74,10 @@ module Delayed
           column_names.include?('name')
         end
 
+        def original_run_at_assignable?
+          column_names.include?('original_run_at')
+        end
+
         private
 
         def bulk_insert_all(jobs)

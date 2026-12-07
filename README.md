@@ -437,6 +437,24 @@ An additional _experimental_ metric is available, intended for use with applicat
 - **delayed.job.alert_age_percent** - the _percent_ to which the oldest job has reached the "age alert"
 threshold. (See the [Alerting Threshholds](#priority-based-alerting-threshholds) section above.)
 
+#### Monitoring from the original `run_at`
+
+Retries move a job's `run_at` forward (and ActiveJob's `retry_on` enqueues a new row), so
+`max_age` and `alert_age_percent` restart from zero each time a job is retried. To keep
+measuring from when a job was first due, apply the optional `original_run_at` migration (see
+[Database Setup](#database-setup)). Each job then records its initial `run_at` in
+`original_run_at`, which is kept across retries, including ActiveJob retries. The column is not
+used to pick up jobs.
+
+- **delayed.job.max_original_age** - like `max_age`, but measured from `original_run_at`
+(falling back to `run_at` for jobs enqueued before the migration).
+- **delayed.job.original_alert_age_percent** - like `alert_age_percent`, but based on
+`max_original_age`, and not capped at 100.
+
+Both are always zero when the `original_run_at` column does not exist. When it does, the
+`max_age` query also reads `original_run_at`, so on MySQL it is no longer covered by
+`idx_delayed_jobs_live`.
+
 All of these events may be subscribed to via a single regular expression (again, in your application
 config or in an initializer):
 

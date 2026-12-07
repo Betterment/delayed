@@ -13,6 +13,8 @@ module Delayed
       working_count
       workable_count
       alert_age_percent
+      max_original_age
+      original_alert_age_percent
     ).freeze
 
     cattr_accessor :sleep_delay, instance_writer: false, default: 60
@@ -184,6 +186,19 @@ module Delayed
       end
     end
 
+    def max_original_age_grouped
+      return {} unless Job.original_run_at_assignable?
+
+      pending_counts.transform_values { |j| time_ago(db_now(j), j.original_run_at) }
+    end
+
+    def original_alert_age_percent_grouped
+      max_original_age_grouped.each_with_object({}) do |(key, max_original_age), metrics|
+        alert_age = Priority.new(key.first).alert_age
+        metrics[key] = max_original_age / alert_age * 100 if alert_age
+      end
+    end
+
     def workable_count_grouped
       pending_counts.transform_values(&:claimable_count)
     end
@@ -215,7 +230,14 @@ module Delayed
         claimable_count: [:sum, case_when(Job.claimable_clause.to_sql)],
         locked_at: [:min, case_when(Job.claimed_clause.to_sql, 'locked_at')],
         run_at: [:min, case_when(Job.claimable_clause.to_sql, 'run_at')],
+        **original_run_at_aggregate,
       )
+    end
+
+    def original_run_at_aggregate
+      return {} unless Job.original_run_at_assignable?
+
+      { original_run_at: [:min, case_when(Job.claimable_clause.to_sql, 'COALESCE(original_run_at, run_at)')] }
     end
 
     def failed_counts
