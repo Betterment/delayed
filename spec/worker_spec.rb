@@ -376,21 +376,85 @@ describe Delayed::Worker do
         wait_until { Delayed::Job.count.zero? }
       end
 
-      it 'refills free slots after the min_reserve_interval (not the sleep_delay) while it keeps finding work' do
-        described_class.sleep_delay = 10
-        described_class.min_reserve_interval = 0.05
+      it 'refills free slots after a share of the sleep_delay (not all of it) while it keeps finding work' do
+        described_class.sleep_delay = 0.5
+        described_class.min_reserve_interval = 0
         Delayed::Job.enqueue BlockingJob.new, priority: 0
         3.times { Delayed::Job.enqueue SimpleJob.new, priority: 1 }
         reserves = count_reserves
         work_off
         wait_for_start
 
-        wait_until(1) { reserves.call >= 4 }
+        wait_until(1.2) { reserves.call >= 4 } # (1 of 2 threads busy: 0.25s apart, vs. 0.5s)
         sleep 0.1
         expect(reserves.call).to eq 4 # (the 4th found nothing)
         expect(Delayed::Job.count).to eq 1 # the blocking job
 
         BlockingJob.release << true
+        expect(work_off.value).to eq [4, 0]
+      end
+
+      it 'waits out the min_reserve_interval between reserves once all of its threads are free' do
+        described_class.sleep_delay = 10
+        described_class.min_reserve_interval = 0.2
+        3.times { Delayed::Job.enqueue SimpleJob.new }
+        reserved_at = []
+        count_reserves { reserved_at << Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+
+        expect(work_off.value).to eq [3, 0]
+        expect(reserved_at[1] - reserved_at[0]).to be_between(0.15, 1) # (vs. the 10s sleep_delay)
+      end
+
+      it 'waits out a share of the sleep_delay between reserves while one of its threads is busy' do
+        described_class.sleep_delay = 1.2
+        described_class.min_reserve_interval = 0
+        Delayed::Job.enqueue BlockingJob.new, priority: 0
+        2.times { Delayed::Job.enqueue SimpleJob.new, priority: 1 }
+        reserved_at = []
+        count_reserves { reserved_at << Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+        work_off
+        wait_for_start
+
+        wait_until { reserved_at.size >= 2 }
+        expect(reserved_at[1] - reserved_at[0]).to be_between(0.55, 1.1) # (1 of 2 threads busy: half of the 1.2s)
+
+        BlockingJob.release << true
+        expect(work_off.value).to eq [3, 0]
+      end
+
+      it 'waits out longer between reserves the more of its threads are busy' do
+        described_class.max_claims = 4
+        described_class.sleep_delay = 1.8
+        described_class.min_reserve_interval = 0.2
+        2.times { Delayed::Job.enqueue BlockingJob.new, priority: 0 }
+        3.times { Delayed::Job.enqueue SimpleJob.new, priority: 1 }
+        reserved_at = []
+        count_reserves { reserved_at << Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+        work_off
+        wait_for_start
+
+        wait_until { reserved_at.size >= 2 }
+        expect(reserved_at[1] - reserved_at[0]).to be_between(0.95, 1.5) # (2 of 4 threads busy: halfway to 1.8s)
+
+        2.times { BlockingJob.release << true }
+        expect(work_off.value).to eq [5, 0]
+      end
+
+      it 'waits out less than the sleep_delay between reserves, even with just one thread free' do
+        described_class.max_claims = 3
+        described_class.sleep_delay = 1.8
+        described_class.min_reserve_interval = 0.2
+        2.times { Delayed::Job.enqueue BlockingJob.new, priority: 0 }
+        2.times { Delayed::Job.enqueue SimpleJob.new, priority: 1 }
+        reserved_at = []
+        count_reserves { reserved_at << Process.clock_gettime(Process::CLOCK_MONOTONIC) }
+        work_off
+        wait_for_start
+
+        wait_until { reserved_at.size >= 2 }
+        expect(reserved_at[1] - reserved_at[0]).to be_between(1.2, 1.75) # (2 of 3 threads busy: two thirds of the way to 1.8s)
+
+        2.times { BlockingJob.release << true }
         expect(work_off.value).to eq [4, 0]
       end
 
