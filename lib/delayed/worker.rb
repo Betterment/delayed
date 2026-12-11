@@ -12,11 +12,10 @@ module Delayed
     include Runnable
 
     cattr_accessor :sleep_delay, instance_writer: false, default: 5
-    # TODO: Default to a positive interval in the next major release.
     cattr_accessor :min_reserve_interval, instance_writer: false, default: 0
     cattr_accessor :max_attempts, instance_writer: false, default: 25
     cattr_accessor :max_claims, instance_writer: false, default: 5, instance_accessor: false
-    cattr_accessor :replenish_threads, instance_writer: false, default: false
+    cattr_accessor :replenish_threads, instance_writer: false, default: true
     cattr_accessor :max_run_time, instance_writer: false, default: 20.minutes
     cattr_accessor :default_priority, instance_writer: false, default: 10
     cattr_accessor :delay_jobs, instance_writer: false, default: true
