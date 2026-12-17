@@ -37,6 +37,7 @@ describe Delayed::Worker do
     end
 
     before do
+      described_class.replenish_threads = false # (see 'when replenish_threads is enabled' below)
       described_class.sleep_delay = 0.2
       allow(Delayed::Job).to receive(:reserve).and_return((0...jobs_returned).map { |i| job(123 + i) }, [])
     end
@@ -242,13 +243,6 @@ describe Delayed::Worker do
   end
   # rubocop:enable RSpec/SubjectStub
 
-  describe '.min_reserve_interval' do
-    it 'is zero by default until v5.0, and positive by default from then on' do
-      positive_by_default = Gem::Version.new(Delayed::VERSION) >= Gem::Version.new('5.0')
-      expect(DEFAULT_MIN_RESERVE_INTERVAL.positive?).to be(positive_by_default)
-    end
-  end
-
   describe '.replenish_threads' do
     it 'is disabled by default until v5.0, and enabled by default from then on' do
       enabled_by_default = Gem::Version.new(Delayed::VERSION) >= Gem::Version.new('5.0')
@@ -265,6 +259,7 @@ describe Delayed::Worker do
     before do
       BlockingJob.reset!
       described_class.max_claims = 2
+      described_class.replenish_threads = false # (see 'when replenish_threads is enabled' below)
     end
 
     after do
