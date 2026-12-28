@@ -57,8 +57,6 @@ module Delayed
     }.freeze
 
     class << self
-      attr_writer :assign_at_midpoint
-
       def names
         @names || default_names
       end
@@ -85,6 +83,11 @@ module Delayed
         end
 
         @alerts = alerts&.sort_by { |k, _| names.keys.index(k) }&.to_h
+      end
+
+      def assign_at_midpoint=(value)
+        @assign_at_midpoint = value
+        @names_to_priority = nil
       end
 
       def assign_at_midpoint?

@@ -407,6 +407,21 @@ describe Delayed::Job do
     end
   end
 
+  describe '#error=' do
+    let(:job) { described_class.new }
+
+    it 'records the message and backtrace as the last_error' do
+      job.error = StandardError.new('oh no').tap { |e| e.set_backtrace(%w(foo.rb:1 bar.rb:2)) }
+      expect(job.last_error).to eq "oh no\nfoo.rb:1\nbar.rb:2"
+    end
+
+    it 'records the message of an error that has no backtrace' do
+      job.error = StandardError.new('oh no')
+      expect(job.error.backtrace).to be_nil
+      expect(job.last_error).to eq "oh no\n"
+    end
+  end
+
   describe 'payload_object' do
     it 'raises a DeserializationError when the job class is totally unknown' do
       job = described_class.new handler: '--- !ruby/object:JobThatDoesNotExist {}'
@@ -747,6 +762,71 @@ describe Delayed::Job do
         job.save!
         job.update_column(:name, nil) # rubocop:disable Rails/SkipsModelValidations
         expect(job.reload.name).to eq('Delayed::PerformableMethod')
+      end
+
+      context 'when the handler is malformed' do
+        let(:malformed_handler) { 'message: "no ending quote' }
+        let(:job) do
+          described_class.enqueue(SimpleJob.new).tap do |job|
+            job.update_columns(name: nil, handler: malformed_handler) # rubocop:disable Rails/SkipsModelValidations
+          end
+        end
+
+        it 'falls back to a placeholder' do
+          expect(described_class.find(job.id).name).to eq('UnknownJob')
+        end
+
+        it 'is marked as failed by the worker (without crashing its thread)' do
+          job
+          allow(worker).to receive(:say).and_call_original
+          expect(worker.work_off).to eq [0, 1]
+
+          expect(worker).to have_received(:say).with(/Job UnknownJob \(id=#{job.id}\).* FAILED permanently/, 'error')
+          expect(worker).not_to have_received(:say).with(/Job thread crashed/, anything)
+          job.reload
+          expect(job).to be_failed
+          expect(job.last_error).to match(/Job failed to load/)
+          expect(worker.work_off).to eq [0, 0] # i.e. it is not picked up again
+        end
+
+        context 'with an undefined YAML alias' do
+          let(:malformed_handler) { '--- *missing' }
+
+          it 'is marked as failed by the worker (without crashing its thread)' do
+            job
+            allow(worker).to receive(:say).and_call_original
+            expect(worker.work_off).to eq [0, 1]
+
+            expect(worker).to have_received(:say).with(/Job UnknownJob \(id=#{job.id}\).* FAILED permanently/, 'error')
+            expect(worker).not_to have_received(:say).with(/Job thread crashed/, anything)
+            job.reload
+            expect(job).to be_failed
+            expect(job.last_error).to match(/Job failed to load/)
+          end
+        end
+
+        context 'with invalid UTF-8 bytes in the handler' do
+          let(:malformed_handler) { (+"message: \"\xFF\"").force_encoding(Encoding::UTF_8) }
+
+          it 'falls back to a placeholder and persists a valid UTF-8 error message' do
+            persisted_job = described_class.enqueue(SimpleJob.new)
+            persisted_job.update_column(:name, nil) # rubocop:disable Rails/SkipsModelValidations
+            reloaded = described_class.find(persisted_job.id)
+            allow(reloaded).to receive(:handler).and_return(malformed_handler)
+
+            expect(reloaded.name).to eq('UnknownJob')
+
+            allow(worker).to receive(:say).and_call_original
+            expect(worker.perform(reloaded)).to be false
+
+            expect(worker).to have_received(:say).with(/Job UnknownJob \(id=#{reloaded.id}\).* FAILED permanently/, 'error')
+            expect(worker).not_to have_received(:say).with(/Job thread crashed/, anything)
+            reloaded.reload
+            expect(reloaded).to be_failed
+            expect(reloaded.last_error).to be_valid_encoding
+            expect(reloaded.last_error).to match(/Job failed to load/)
+          end
+        end
       end
     end
 

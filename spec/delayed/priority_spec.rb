@@ -69,6 +69,20 @@ RSpec.describe Delayed::Priority do
       end
     end
 
+    it 'reflects changes to assign_at_midpoint after names_to_priority has been read' do
+      expect(described_class.names_to_priority).to include(interactive: 0, reporting: 30)
+
+      described_class.assign_at_midpoint = true
+      expect(described_class.names_to_priority).to include(interactive: 5, reporting: 35)
+      expect(described_class.interactive).to eq 5
+      expect(described_class.new(:reporting)).to eq 35
+
+      described_class.assign_at_midpoint = false
+      expect(described_class.names_to_priority).to include(interactive: 0, reporting: 30)
+      expect(described_class.interactive).to eq 0
+      expect(described_class.new(:reporting)).to eq 30
+    end
+
     it 'defines named priority methods as real, introspectable methods' do
       expect(described_class.singleton_class.method_defined?(:eventual)).to be true
       expect(described_class.method_defined?(:eventual?)).to be true
