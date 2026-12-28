@@ -79,4 +79,67 @@ describe Delayed::Helpers::Migration do
       expect(add_index_calls).to eq(2)
     end
   end
+
+  describe '#with_timeouts' do
+    let(:executed) { [] }
+
+    before do
+      allow(migration).to receive(:reversible) do |&block|
+        direction = Object.new
+        def direction.up
+          yield if block_given?
+        end
+
+        def direction.down; end
+        block.call(direction)
+      end
+      allow(migration.connection).to receive(:adapter_name).and_return(adapter_name)
+      allow(migration).to receive(:execute) { |sql| executed << sql }
+    end
+
+    def statements_around_block
+      migration.with_timeouts(statement_timeout: 2.minutes, lock_timeout: 10.seconds) { executed << :block }
+      executed
+    end
+
+    %w(PostgreSQL PostGIS).each do |adapter_name|
+      context "when the adapter is #{adapter_name}" do
+        let(:adapter_name) { adapter_name }
+
+        it 'sets the statement and lock timeouts, and resets them after the block' do
+          expect(statements_around_block).to eq [
+            "SET statement_timeout TO '120s';",
+            "SET lock_timeout TO '10s';",
+            :block,
+            'SET statement_timeout TO DEFAULT;',
+            'SET lock_timeout TO DEFAULT;',
+          ]
+        end
+      end
+    end
+
+    %w(MySQL Mysql2).each do |adapter_name|
+      context "when the adapter is #{adapter_name}" do
+        let(:adapter_name) { adapter_name }
+
+        it 'sets the session wait and lock wait timeouts, and resets them after the block' do
+          expect(statements_around_block).to eq [
+            'SET SESSION wait_timeout = 120;',
+            'SET SESSION lock_wait_timeout = 10;',
+            :block,
+            'SET SESSION wait_timeout = DEFAULT;',
+            'SET SESSION lock_wait_timeout = DEFAULT;',
+          ]
+        end
+      end
+    end
+
+    context 'when the adapter does not support timeouts' do
+      let(:adapter_name) { 'SQLite' }
+
+      it 'runs the block without setting any timeouts' do
+        expect(statements_around_block).to eq [:block]
+      end
+    end
+  end
 end

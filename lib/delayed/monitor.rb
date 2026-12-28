@@ -46,8 +46,8 @@ module Delayed
     end
 
     def self.sql_now_in_utc
-      case ActiveRecord::Base.connection.adapter_name
-      when 'PostgreSQL'
+      case Job.connection.adapter_name
+      when 'PostgreSQL', 'PostGIS'
         "TIMEZONE('UTC', STATEMENT_TIMESTAMP())"
       when 'MySQL', 'Mysql2'
         "UTC_TIMESTAMP()"

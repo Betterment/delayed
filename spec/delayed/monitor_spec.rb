@@ -20,6 +20,44 @@ RSpec.describe Delayed::Monitor do
     end
   end
 
+  describe '.sql_now_in_utc' do
+    subject(:sql_now_in_utc) { described_class.sql_now_in_utc }
+
+    {
+      'PostgreSQL' => "TIMEZONE('UTC', STATEMENT_TIMESTAMP())",
+      'PostGIS' => "TIMEZONE('UTC', STATEMENT_TIMESTAMP())",
+      'MySQL' => 'UTC_TIMESTAMP()',
+      'Mysql2' => 'UTC_TIMESTAMP()',
+      'SQLite' => 'CURRENT_TIMESTAMP',
+      'OtherDB' => 'CURRENT_TIMESTAMP',
+    }.each do |adapter_name, expected_sql|
+      context "when the adapter is #{adapter_name}" do
+        before { allow(Delayed::Job.connection).to receive(:adapter_name).and_return(adapter_name) }
+
+        it { is_expected.to eq expected_sql }
+      end
+    end
+
+    context 'when Delayed::Job has its own connection pool' do
+      around do |example|
+        Delayed::Job.establish_connection(Delayed::Job.connection_config)
+        example.run
+      ensure
+        Delayed::Job.remove_connection
+      end
+
+      before do
+        allow(Delayed::Job.connection).to receive(:adapter_name).and_return('PostgreSQL')
+        allow(ActiveRecord::Base.connection).to receive(:adapter_name).and_return('Mysql2')
+      end
+
+      it "matches the adapter of the jobs table's connection, not the application's" do
+        expect(Delayed::Job.connection_pool).not_to equal(ActiveRecord::Base.connection_pool)
+        expect(sql_now_in_utc).to eq "TIMEZONE('UTC', STATEMENT_TIMESTAMP())"
+      end
+    end
+  end
+
   describe '#run!' do
     let(:app_local_db_time) { false }
 
