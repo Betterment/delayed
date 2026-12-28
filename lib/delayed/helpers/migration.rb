@@ -99,7 +99,7 @@ module Delayed
 
       def set_timeouts!(statement_timeout:, lock_timeout:)
         case connection.adapter_name
-        when 'PostgreSQL'
+        when 'PostgreSQL', 'PostGIS'
           execute("SET statement_timeout TO #{pg_seconds(statement_timeout) || 'DEFAULT'};")
           execute("SET lock_timeout TO #{pg_seconds(lock_timeout) || 'DEFAULT'};")
         when "MySQL", "Mysql2"
