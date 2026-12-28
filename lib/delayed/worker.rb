@@ -82,6 +82,10 @@ module Delayed
       reload! unless stop?
     end
 
+    def on_stop!
+      wait_for_threads!
+    end
+
     def on_exit!
       wait_for_threads! # avoid clearing locks until threads have finished
       Delayed::Job.clear_locks!(self)
@@ -236,6 +240,7 @@ module Delayed
     # Waits until the worker may reserve more jobs (returning true), or is stopping (returning false).
     def await_reserve
       until stop?
+        clear_wakeups
         @running.reject! { |_, future| future.resolved? }
         wait = seconds_until_reserve
         return true if wait && wait <= 0
@@ -274,19 +279,31 @@ module Delayed
       @reserved_at + interval - clock_time
     end
 
-    # TODO: Once we require Ruby >= 3.2, have each job's future push its ID onto a per-worker Queue
-    # when it resolves, and wait with `queue.pop(timeout: seconds)`. (Each `any_resolved_future`
-    # call adds a callback to every running future, which accumulate until that job finishes.)
+    # Waits until a running job finishes, the worker is stopped, or the given number of seconds elapses.
+    # (Without any seconds, it is waiting for a busy worker's threads to free up, which isn't counted as a sleep.)
     def await_running(seconds)
-      return Concurrent::Promises.any_resolved_future(*@running.values).wait unless seconds
+      return await_wakeup unless seconds
 
       instrument_sleep do
-        if @running.empty?
-          interruptable_sleep(seconds)
-        else
-          Concurrent::Promises.any_resolved_future(*@running.values).wait(seconds)
-        end
+        @running.empty? ? interruptable_sleep(seconds) : await_wakeup(seconds)
       end
+    end
+
+    def await_wakeup(seconds = nil)
+      IO.select([pipe[0], finished_pipe[0]], nil, nil, seconds)
+    end
+
+    # Each job writes a byte to this pipe once its future has resolved, which wakes the worker if it is waiting (or
+    # else will wake it as soon as it next waits). Like the `pipe` that `stop` closes, it can be waited on without a
+    # lock, since `stop` is called from within a signal trap (where locking a Mutex would raise a ThreadError).
+    def finished_pipe
+      @finished_pipe ||= IO.pipe
+    end
+
+    # Must be called before (never after) checking which futures have resolved. That way, a job that finishes in
+    # between the two is still noticed by the check, and a job that finishes after the check still wakes the worker.
+    def clear_wakeups
+      nil while finished_pipe[0].read_nonblock(4096, exception: false).is_a?(String)
     end
 
     def instrument_sleep(&block)
@@ -295,7 +312,8 @@ module Delayed
     end
 
     def run_thread(job)
-      Concurrent::Promises.future_on(Concurrent::SimpleExecutorService.new) do # a fresh thread per job
+      finished = finished_pipe[1]
+      future = Concurrent::Promises.future_on(Concurrent::SimpleExecutorService.new) do # a fresh thread per job
         succeeded = false
         self.class.lifecycle.run_callbacks(:thread, self) do
           succeeded = perform(job)
@@ -309,6 +327,8 @@ module Delayed
       ensure
         (succeeded ? @success_count : @failure_count).increment
       end
+      # (If the pipe is full, then there is no need to write to it, because the worker is already due to wake up.)
+      future.on_resolution! { finished.write_nonblock('.', exception: false) }
     end
 
     def reload!

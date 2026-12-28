@@ -9,7 +9,10 @@ module Delayed
       Delayed.lifecycle.run_callbacks(:execute, nil) do
         loop do
           run!
-          break if stop?
+          if stop?
+            on_stop!
+            break
+          end
         end
       end
     ensure
@@ -17,6 +20,8 @@ module Delayed
     end
 
     private
+
+    def on_stop!; end
 
     def on_exit!; end
 
