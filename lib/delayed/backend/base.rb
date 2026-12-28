@@ -110,7 +110,7 @@ module Delayed
 
       def error=(error)
         @error = error
-        self.last_error = "#{error.message}\n#{error.backtrace.join("\n")}" if respond_to?(:last_error=)
+        self.last_error = "#{error.message}\n#{Array(error.backtrace).join("\n")}" if respond_to?(:last_error=)
       end
 
       def failed?
@@ -119,6 +119,7 @@ module Delayed
       alias failed failed?
 
       ParseObjectFromYaml = %r{!ruby/\w+:([^\s]+)} # rubocop:disable Naming/ConstantName
+      UNKNOWN_NAME = 'UnknownJob'.freeze # when there is no name to be found in a malformed handler
 
       def name
         if self.class.name_assignable?
@@ -143,7 +144,7 @@ module Delayed
 
       def payload_object
         @payload_object ||= YAML.load_dj(handler)
-      rescue TypeError, LoadError, NameError, ArgumentError, SyntaxError, Psych::SyntaxError => e
+      rescue TypeError, LoadError, NameError, ArgumentError, SyntaxError, Psych::Exception => e
         raise DeserializationError, "Job failed to load: #{e.message}. Handler: #{handler.inspect}"
       end
 
@@ -219,7 +220,8 @@ module Delayed
       rescue DeserializationError # [feat:NameColumn] remove this `rescue` once the "name" column is required.
         raise if !persisted? && self.class.name_assignable?
 
-        ParseObjectFromYaml.match(handler)[1]
+        # This must never raise, because the worker logs the job's name while it is handling the job's failure.
+        handler.to_s.scrub[ParseObjectFromYaml, 1] || UNKNOWN_NAME
       end
 
       protected
